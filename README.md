@@ -62,6 +62,7 @@ one: collapsed until you ask, and the summary still counts the steps as they arr
 
 ## Screenshots
 
+<img src="screenshots/Screenshot 2026-11-29 014845.png" alt="expanded Screenshot" width="1024">
 
 Screenshots in  `screenshots/` showing the thinking band collapsed and expanded. 
 
