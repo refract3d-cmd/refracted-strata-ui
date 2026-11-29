@@ -1,0 +1,289 @@
+/* --------------------------------------------------------------------------
+   The chat state strip — the Monitor's Model state card and Speed card,
+   squeezed into one narrow band above the conversation.
+
+   Layout: two boxes side by side, each half the page width. The left box is
+   badge + one-line reading + a slim progress bar. The right box is the Speed
+   card turned sideways — its figures on the left half, the last-60-second
+   chart on the right half — which is what keeps the whole band narrow: the
+   Monitor's own speed card is ~172px tall because the chart sits under the
+   numbers.
+
+   The strip does not restyle the kit. Everything it shows (.st-badge,
+   .st-progress, .monitor-spark, --st-chart-decode/prefill) already exists on
+   the Monitor; this file only arranges them and scales the figures down.
+   -------------------------------------------------------------------------- */
+
+/* Chart colours, scoped to the strip so it works without the Monitor page's
+   .monitor-dashboard ancestor. */
+.chat-statebar {
+  --st-chart-decode: var(--st-accent);
+  --st-chart-prefill: color-mix(in srgb, var(--st-accent) 65%, black);
+
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 14px;
+  padding: 9px 24px 11px;
+  border-bottom: 1px solid var(--st-line);
+  background: var(--st-surface);
+  color: var(--st-ink);
+}
+
+/* The two boxes. They read as cards rather than bare rows so the strip stays
+   legible over the ambient page gradient. */
+.chat-statebar__col {
+  min-width: 0;
+  display: flex;
+  gap: 12px;
+  padding: 9px 14px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-r-md);
+  background: var(--st-surface-2);
+}
+
+/* ------------------------------------------------------------- model state */
+.chat-statebar__state {
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 7px;
+}
+
+.chat-statebar__head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+/* The phase badge is the Monitor's own colours, repeated here so the strip is
+   not dependent on the Monitor page having been visited. */
+.chat-statebar .st-badge {
+  flex: none;
+  font-size: var(--st-fs-xs);
+}
+
+.chat-statebar__state [data-phase='reading'] {
+  background: var(--st-info-tint);
+  color: var(--st-info-text);
+  border-color: transparent;
+}
+
+.chat-statebar__state [data-phase='generating'] {
+  background: var(--st-accent-tint);
+  color: var(--st-accent-text);
+  border-color: transparent;
+}
+
+.chat-statebar__state [data-phase='queued'] {
+  background: var(--st-warn-tint);
+  color: var(--st-warn-text);
+  border-color: transparent;
+}
+
+.chat-statebar__state [data-phase='error'] {
+  background: var(--st-danger-tint);
+  color: var(--st-danger-text);
+  border-color: transparent;
+}
+
+/* Idle is the quietest thing on the strip: it should not look like work. */
+.chat-statebar__state [data-phase='idle'] {
+  background: color-mix(in srgb, var(--st-ink) 8%, transparent);
+  color: var(--st-ink-muted);
+  border-color: transparent;
+}
+
+/* Loading keeps the accent but reads as a wait, not an answer. */
+.chat-statebar__state [data-phase='loading'] {
+  background: var(--st-accent-tint);
+  color: var(--st-accent-text);
+  border-color: transparent;
+}
+
+.chat-statebar__model,
+.chat-statebar__detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The way to the full dashboard. Quietest control in the box, same treatment
+   the chat toolbar gives its own buttons. */
+.chat-statebar__head .st-btn--icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: var(--st-r-pill);
+  background: transparent;
+  color: var(--st-ink-muted);
+}
+
+.chat-statebar__head .st-btn--icon:hover:not(:disabled) {
+  background: var(--st-fill-hover, color-mix(in srgb, var(--st-ink) 6%, transparent));
+  border-color: var(--st-line);
+  color: var(--st-ink);
+}
+
+.chat-statebar__reading {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px 18px;
+  min-width: 0;
+  color: var(--st-ink-soft);
+}
+
+/* The bar is the one thing allowed to stretch; it is what shows a long prompt
+   being read as one continuous motion. */
+.chat-statebar__state .st-progress {
+  width: 100%;
+}
+
+/* ------------------------------------------------------------------- speed */
+.chat-statebar__speed {
+  /* Figures left, chart right — the Monitor's card split in half horizontally
+     instead of stacked vertically. */
+  align-items: center;
+}
+
+.chat-statebar__speed-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chat-statebar__speed-copy .st-metric__label {
+  font-size: var(--st-fs-xs);
+  gap: 6px;
+}
+
+.chat-statebar__speed-copy .st-metric__label .st-icon {
+  flex: none;
+}
+
+/* Same note the Monitor's speed card carries: where the number came from. */
+.chat-statebar__speed-copy .monitor-metric__source {
+  margin-left: auto;
+  color: var(--st-ink-muted);
+  font-size: var(--st-fs-xs);
+  font-weight: 400;
+}
+
+.chat-statebar__speed-values {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.chat-statebar__speed-values > div {
+  min-width: 0;
+}
+
+.chat-statebar__speed-values > div:last-child {
+  text-align: right;
+}
+
+/* Smaller than the Monitor's 22–32px: this is a strip, not a dashboard tile. */
+.chat-statebar .st-metric__value {
+  font-size: clamp(17px, 1.5vw, 22px);
+  overflow-wrap: anywhere;
+}
+
+.chat-statebar .st-metric__unit {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.chat-statebar__sub {
+  margin-top: 3px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* The chart takes the right half of the speed box and sets the strip's height
+   (the sparkline is 32px), which is what keeps the band narrow. */
+.chat-statebar__speed-chart {
+  flex: 1 1 46%;
+  min-width: 120px;
+  position: relative;
+}
+
+.chat-statebar__speed-chart .monitor-spark {
+  height: 32px;
+}
+
+.chat-statebar__speed-chart .monitor-spark > svg {
+  display: block;
+  width: 100%;
+  height: 32px;
+  overflow: visible;
+}
+
+.chat-statebar__speed-chart .spark__readout {
+  z-index: 2;
+  top: -28px;
+  max-width: max(100%, 240px);
+  font-size: 11px;
+  white-space: normal;
+}
+
+/* ------------------------------------------------------------------ narrow */
+@media (max-width: 900px) {
+  .chat-statebar {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding-inline: 16px;
+  }
+
+  .chat-statebar__speed-chart {
+    min-width: 90px;
+  }
+}
+
+@media (max-width: 620px) {
+  .chat-statebar__speed-copy {
+    flex: 0 0 auto;
+  }
+
+  .chat-statebar__speed-chart {
+    display: none;
+  }
+
+  .chat-statebar__detail {
+    display: none;
+  }
+
+  /* At this width the detail line and the model name compete for room; keep
+     the phase, which is the reason the strip exists. */
+  .chat-statebar__model {
+    display: none;
+  }
+}
+
+/* Focus mode hides all chat chrome, but the strip survives on purpose: it is
+   the one thing that says what the model is doing, and replacing the FocusBar's
+   two-word state with a real progress bar and live speed is the improvement this
+   strip brings to that mode. The keys and the way out stay in the FocusBar, so
+   nothing here duplicates them and nothing here disappears. */
+
+/* Reduced motion: the indeterminate bar stops sliding and the strip does not
+   re-animate on each frame. */
+@media (prefers-reduced-motion: reduce) {
+  .chat-statebar__state .st-progress--indeterminate .st-progress__bar {
+    animation: none;
+    width: 100% !important;
+    opacity: .5;
+  }
+}
+
+html[data-motion='reduced'] .chat-statebar__state .st-progress--indeterminate .st-progress__bar {
+  animation: none;
+  width: 100% !important;
+  opacity: .5;
+}

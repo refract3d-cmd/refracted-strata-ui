@@ -1,0 +1,589 @@
+From 99b61ea46bd4bc10148ad4f1b865b465369364a0 Mon Sep 17 00:00:00 2001
+From: StrataUI custom build <strataui@local>
+Date: Wed, 11 Nov 2026 23:59:56 -0400
+Subject: [PATCH] [GUI] add Monitor state + speed strip to the chat screen
+
+The Monitor's Model state card and Speed card were only readable on the Monitor page, so during a long turn you had to scroll the transcript or leave the chat to find out what the model was doing. Both cards now live in one narrow band above the chat toolbar: phase badge, reading line and progress bar on the left half, speed figures with the 60-second sparkline on the right half, reorganised sideways so the strip stays ~92px tall instead of a full card. Figures come from the same telemetry reduction the Monitor already uses; nothing new is polled.
+---
+ apps/host/src/components/ChatStateStrip.tsx | 121 ++++++++
+ apps/host/src/lib/chat-state-strip.ts       |  98 +++++++
+ apps/host/src/main.tsx                      |   1 +
+ apps/host/src/screens/Chat.tsx              |   6 +
+ apps/host/src/styles/chat-statebar.css      | 289 ++++++++++++++++++++
+ 5 files changed, 515 insertions(+)
+ create mode 100644 apps/host/src/components/ChatStateStrip.tsx
+ create mode 100644 apps/host/src/lib/chat-state-strip.ts
+ create mode 100644 apps/host/src/styles/chat-statebar.css
+
+diff --git a/apps/host/src/components/ChatStateStrip.tsx b/apps/host/src/components/ChatStateStrip.tsx
+new file mode 100644
+index 000000000..95728f1f5
+--- /dev/null
++++ b/apps/host/src/components/ChatStateStrip.tsx
+@@ -0,0 +1,121 @@
++import { tr } from '../lib/i18n';
++import { chatStateFigures, type ChatStateFigures } from '../lib/chat-state-strip';
++import { Bar, Icon, IconBtn } from './ui';
++import { ReferenceSpark } from './charts';
++import { useStore } from '../lib/store';
++import { useNative } from '../lib/native';
++import { nativeMonitorData, withHostSensors } from '../lib/native-monitor';
++import { hasReading } from '../lib/monitor-hardware';
++import { go } from '../lib/store';
++
++/**
++ * The Monitor's Model state and Speed cards, kept in a chat as one narrow strip.
++ *
++ * The point is that you never have to leave the conversation to find out whether
++ * the model is reading your prompt, thinking, or writing the answer, and how fast
++ * it is doing it — a chat that reasons for minutes at a time otherwise asks you
++ * to scroll back through the transcript to work that out.
++ *
++ * Both halves are the Monitor's own figures from the same telemetry:
++ *   left  — phase badge, one-line reading, detail, progress bar;
++ *   right — the Speed card re-laid-out sideways (figures on the left half of the
++ *           box, the last-60-second chart on the right half) so the strip stays
++ *           narrow instead of doubling as a dashboard.
++ *
++ * Nothing here calls the network: the host already pushes monitor frames each
++ * second, and this reads the copy the store keeps.
++ */
++export function ChatStateStrip() {
++  const native = useNative();
++  const inventory = useStore(s => s.hardware);
++  const storedLive = useStore(s => s.monitor);
++  const serving = useStore(s => s.serving);
++
++  // One engine: its own figures. Several: the one actually working, so the strip
++  // says what is busy rather than reporting an idle second engine.
++  const instances = native?.instances ?? [];
++  const chosen = instances.find(i => ['reading', 'thinking', 'generating'].includes(i.phase))
++    ?? instances.find(i => i.status === 'ready')
++    ?? instances[0]
++    ?? null;
++  const multipleModels = instances.length > 1;
++  const live = native ? withHostSensors(nativeMonitorData(native, inventory, chosen?.id ?? 'all'), storedLive) : storedLive;
++  if (!live)
++    return null;
++
++  const figures = chatStateFigures(live, native ? undefined : serving?.requests ?? []);
++  const modelLabel = chosen && chosen.status === 'ready'
++    ? chosen.label
++    : multipleModels ? `${instances.length} loaded models` : null;
++
++  return (
++    <div className="chat-statebar" role="status" aria-label={tr("Model state and speed")} data-phase={figures.phase}>
++      <div className="chat-statebar__col chat-statebar__state">
++        <div className="chat-statebar__head">
++          <span className="st-badge" data-phase={figures.phase} data-active="true">
++            {tr(figures.phase === 'reading' ? 'Reading'
++              : figures.phase === 'generating' ? 'Generating'
++                : figures.phase === 'queued' ? 'Queued'
++                  : figures.phase === 'error' ? 'Error'
++                    : figures.phase === 'loading' ? 'Loading' : 'Idle')}
++            {tr(figures.phase === 'queued' && live.queue.waiting > 0 ? ` (${live.queue.waiting})` : '')}
++          </span>
++          {modelLabel ? <span className="chat-statebar__model xs muted">{modelLabel}</span> : null}
++          <span className="spacer"/>
++          <span className="chat-statebar__detail xs muted num">{tr(figures.detail)}</span>
++          <IconBtn name="activity" size={15} title={tr("Open the full Monitor")} onClick={() => go('monitor')}/>
++        </div>
++        <div className="chat-statebar__reading xs">
++          <span>{tr(figures.reading)}</span>
++        </div>
++        {figures.progress !== null || figures.indeterminate ? (
++          <Bar
++            label={tr("Model progress")}
++            value={figures.progress ?? 0}
++            indeterminate={figures.indeterminate}
++            tone={live.phase === 'reading' ? 'info' : 'accent'}
++            size="sm"
++          />
++        ) : null}
++      </div>
++
++      <div className="chat-statebar__col chat-statebar__speed">
++        <div className="chat-statebar__speed-copy">
++          <div className="st-metric__label">
++            <Icon name="gauge" size={14}/>
++            {tr("Speed")}
++            <span className="monitor-metric__source xs">{tr(figures.source)}</span>
++          </div>
++          <div className="chat-statebar__speed-values">
++            <div>
++              <div className="st-metric__value">
++                {figures.decode === null ? '—' : figures.decode.toFixed(1)}
++                {hasReading(figures.decode) ? <span className="st-metric__unit">{tr("tok/s")}</span> : null}
++              </div>
++              <div className="chat-statebar__sub xs muted">{tr(figures.decodeSub)}</div>
++            </div>
++            <div>
++              <div className="st-metric__value">
++                {figures.prefill === null ? '—' : Math.round(figures.prefill)}
++                {hasReading(figures.prefill) ? <span className="st-metric__unit">{tr("tok/s")}</span> : null}
++              </div>
++              <div className="chat-statebar__sub xs muted">{tr(figures.prefillSub)}</div>
++            </div>
++          </div>
++        </div>
++        <div className="chat-statebar__speed-chart">
++          <ReferenceSpark
++            label={tr("Speed")}
++            data={figures.historyDecode}
++            secondary={{ data: figures.historyPrefill, label: 'Prefill', tone: 'var(--st-chart-prefill)' }}
++            tone="var(--st-chart-decode)"
++            unit="tok/s"
++            timestamps={figures.timestamps}
++          />
++        </div>
++      </div>
++    </div>
++  );
++}
++
++export type { ChatStateFigures };
+diff --git a/apps/host/src/lib/chat-state-strip.ts b/apps/host/src/lib/chat-state-strip.ts
+new file mode 100644
+index 000000000..767213c77
+--- /dev/null
++++ b/apps/host/src/lib/chat-state-strip.ts
+@@ -0,0 +1,98 @@
++import type { MonitorState, ServeRequest } from './types';
++import { hasReading } from './monitor-hardware';
++
++/**
++ * The figures a compact “what is the model doing right now” strip needs.
++ *
++ * Split out of the strip component so the chat page and any other host of the
++ * same readout derive identical numbers, and so this stays readable next to the
++ * Monitor's own derivations rather than buried in JSX. The rules here are the
++ * Monitor's rules for the Model state card and the Speed card — same source of
++ * truth, narrower presentation.
++ */
++export interface ChatStateFigures {
++  /** What the badge says and what it is coloured for: reading / generating / queued / loading / error / idle. */
++  phase: 'reading' | 'generating' | 'queued' | 'loading' | 'error' | 'idle';
++  /** One line describing the phase, straight from the engine's own label where there is one. */
++  reading: string;
++  /** The secondary detail: prompt tokens read and percentage, or output tokens at tok/s, or the last request. */
++  detail: string;
++  /** Model progress as a percentage; null when nothing measurable is in flight. */
++  progress: number | null;
++  /** Generating while the total is unknown, so the bar runs without a figure. */
++  indeterminate: boolean;
++  /** Decode (answer) speed right now, or of the last request; null when throughput is not reported. */
++  decode: number | null;
++  /** Prefill (prompt reading) speed right now, or of the last request. */
++  prefill: number | null;
++  /** How those two figures got here: Measured / Estimated / Illustrative / Unavailable. */
++  source: string;
++  decodeSub: string;
++  prefillSub: string;
++  /** Last 60 seconds of speed samples for the sparkline, and when each was taken. */
++  historyDecode: (number | null)[];
++  historyPrefill: (number | null)[];
++  timestamps: number[];
++}
++
++/** Same wording the Monitor uses for where a reading comes from. */
++export const throughputSourceLabel = (source: string | undefined) =>
++  source === 'demo' ? 'Illustrative'
++    : source === 'sensor' || source === 'engine' || source === 'reported' ? 'Measured'
++      : source === 'estimated' ? 'Estimated'
++        : 'Unavailable';
++
++/** "1.2k", "640": the compact token count used in the strip's detail line. */
++const tokens = (n: number | null | undefined) => hasReading(n)
++  ? (n as number) >= 1000 ? `${((n as number) / 1000).toFixed(1)}k` : String(Math.round(n as number))
++  : '—';
++
++/** The one place that turns monitor telemetry into strip figures. */
++export function chatStateFigures(
++  data: MonitorState,
++  requests: ServeRequest[] = data.requests ?? [],
++): ChatStateFigures {
++  const source = throughputSourceLabel(data.telemetry?.throughput);
++  const throughputKnown = source !== 'Unavailable';
++  const last = requests.find(r => r.state === 'done') ?? null;
++  const writing = ['generating', 'thinking'].includes(data.phase);
++  const decode = throughputKnown ? (writing ? data.outputTps : last?.tps ?? null) : null;
++  const prefill = throughputKnown ? (data.phase === 'reading' || writing ? data.promptTps : last?.promptTps ?? null) : null;
++  const phase: ChatStateFigures['phase'] = writing
++    ? 'generating'
++    : data.queue.waiting > 0 && data.phase === 'idle' ? 'queued'
++      : data.phase === 'thinking' ? 'generating'
++        : data.phase;
++  const progress = data.phase === 'reading'
++    ? data.prompt.pct
++    : writing && hasReading(data.generation?.done) && hasReading(data.generation?.total) && data.generation!.total! > 0
++      ? Math.max(0, Math.min(100, data.generation!.done! / data.generation!.total! * 100))
++      : null;
++  const detail = data.phase === 'reading' && data.prompt.total > 0
++    ? `${tokens(data.prompt.done)} / ${tokens(data.prompt.total)} tokens · ${Math.round(data.prompt.pct)}%`
++    : writing && hasReading(data.generation?.done)
++      ? `${tokens(data.generation!.done)} tokens${hasReading(data.outputTps) ? ` · ${data.outputTps.toFixed(1)} tok/s` : ''}`
++      : last && hasReading(last.tokensOut)
++        ? `Last: ${tokens(last.tokensOut)} tokens${hasReading(last.tps) ? ` at ${last.tps!.toFixed(1)} tok/s` : ''}`
++        : '';
++  const history = data.history ?? [];
++  return {
++    phase,
++    reading: phase === 'idle'
++      ? 'Waiting for a request'
++      : phase === 'queued'
++        ? `${data.queue.running} active · ${data.queue.waiting} queued`
++        : data.phaseLabel,
++    detail,
++    progress,
++    indeterminate: writing && progress === null,
++    decode: hasReading(decode) ? decode as number : null,
++    prefill: hasReading(prefill) ? prefill as number : null,
++    source,
++    decodeSub: writing ? 'Decode now' : last ? 'Decode last request' : 'Decode',
++    prefillSub: data.phase === 'reading' ? 'Prefill now' : writing ? 'Prefill this request' : last ? 'Prefill last request' : 'Prefill',
++    historyDecode: history.map(s => throughputKnown ? s.outputTps : null),
++    historyPrefill: history.map(s => throughputKnown ? s.promptTps : null),
++    timestamps: history.map(s => s.t),
++  };
++}
+diff --git a/apps/host/src/main.tsx b/apps/host/src/main.tsx
+index 9ce9e9b74..7a10bce75 100644
+--- a/apps/host/src/main.tsx
++++ b/apps/host/src/main.tsx
+@@ -32,6 +32,7 @@ void translationsReady().then(() => {
+ });
+ 
+ import './styles/annotation-fixes.css';
++import './styles/chat-statebar.css';
+ import './styles/monitor.css';
+ import './styles/time-skip.css';
+ 
+diff --git a/apps/host/src/screens/Chat.tsx b/apps/host/src/screens/Chat.tsx
+index 40980b38b..2313e670c 100644
+--- a/apps/host/src/screens/Chat.tsx
++++ b/apps/host/src/screens/Chat.tsx
+@@ -5,6 +5,7 @@ import { FloatingMenu } from '../components/FloatingMenu';
+ import { lazyScreen } from '../lib/lazy-screen';
+ import { timeSkipPrompt, timeSkipTabId, type TimeSkipRun } from '../lib/time-skip';
+ import { ChatToolbar } from '../components/ChatToolbar';
++import { ChatStateStrip } from '../components/ChatStateStrip';
+ import { ChatTelemetry } from '../components/TelemetryPopover';
+ import { ArtifactCard } from '../components/ArtifactCard';
+ import { ChatMedia } from '../components/ChatMedia';
+@@ -480,6 +481,7 @@ export function ChatScreen() {
+     function onComposerKey(_e: React.KeyboardEvent) { }
+     if (!session) {
+         return (<>
++        <ChatStateStrip />
+         <ChatToolbar previewWidth={paneWidth} extraTabs={extraTabs} session={session} items={previews} onCloseTab={closeTab} selected={setupVisible ? null : selectedPreview} onSelect={selectPreview} onClose={() => { setSelectedPreview(null); setExpanded(false); }} inline={inlinePreview} expanded={expanded} onExpand={() => setExpanded(v => !v)}/>
+         <div className="chatsplit" style={splitStyle} data-timeskip={!!selectedRun || undefined} ref={splitRef} data-preview={!!selectedPreview && inlinePreview || undefined} data-expanded={expanded && !!selectedPreview && inlinePreview || undefined}>
+          <DropZone className="chatcol">
+@@ -499,6 +501,10 @@ export function ChatScreen() {
+     }
+     return (<>
+       {tr(selection && session ? <button type="button" className="quote-selection" style={{ left: selection.x, top: selection.y }} onMouseDown={e => e.preventDefault()} onClick={() => { addQuote(session.id, selection.text, selection.messageId, selection.role); window.getSelection()?.removeAllRanges(); setSelection(null); }}>{tr("Quote")}</button> : null)}
++      {/* The Monitor's Model state and Speed cards, kept above the transcript so
++          what the model is doing (reading / thinking / writing) and how fast stay
++          visible without scrolling up or opening another screen. */}
++      <ChatStateStrip />
+       <ChatToolbar previewWidth={paneWidth} extraTabs={extraTabs} session={session} items={previews} onCloseTab={closeTab} selected={setupVisible ? null : selectedPreview} onSelect={selectPreview} onClose={() => { setSelectedPreview(null); setExpanded(false); }} inline={inlinePreview} expanded={expanded} onExpand={() => setExpanded(v => !v)}/>
+ 
+       {/* The composer belongs to the conversation column, not the window: with
+diff --git a/apps/host/src/styles/chat-statebar.css b/apps/host/src/styles/chat-statebar.css
+new file mode 100644
+index 000000000..604e3544f
+--- /dev/null
++++ b/apps/host/src/styles/chat-statebar.css
+@@ -0,0 +1,289 @@
++/* --------------------------------------------------------------------------
++   The chat state strip — the Monitor's Model state card and Speed card,
++   squeezed into one narrow band above the conversation.
++
++   Layout: two boxes side by side, each half the page width. The left box is
++   badge + one-line reading + a slim progress bar. The right box is the Speed
++   card turned sideways — its figures on the left half, the last-60-second
++   chart on the right half — which is what keeps the whole band narrow: the
++   Monitor's own speed card is ~172px tall because the chart sits under the
++   numbers.
++
++   The strip does not restyle the kit. Everything it shows (.st-badge,
++   .st-progress, .monitor-spark, --st-chart-decode/prefill) already exists on
++   the Monitor; this file only arranges them and scales the figures down.
++   -------------------------------------------------------------------------- */
++
++/* Chart colours, scoped to the strip so it works without the Monitor page's
++   .monitor-dashboard ancestor. */
++.chat-statebar {
++  --st-chart-decode: var(--st-accent);
++  --st-chart-prefill: color-mix(in srgb, var(--st-accent) 65%, black);
++
++  flex: none;
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++  align-items: stretch;
++  gap: 14px;
++  padding: 9px 24px 11px;
++  border-bottom: 1px solid var(--st-line);
++  background: var(--st-surface);
++  color: var(--st-ink);
++}
++
++/* The two boxes. They read as cards rather than bare rows so the strip stays
++   legible over the ambient page gradient. */
++.chat-statebar__col {
++  min-width: 0;
++  display: flex;
++  gap: 12px;
++  padding: 9px 14px;
++  border: 1px solid var(--st-line);
++  border-radius: var(--st-r-md);
++  background: var(--st-surface-2);
++}
++
++/* ------------------------------------------------------------- model state */
++.chat-statebar__state {
++  flex-direction: column;
++  justify-content: space-between;
++  gap: 7px;
++}
++
++.chat-statebar__head {
++  display: flex;
++  align-items: center;
++  gap: 9px;
++  min-width: 0;
++}
++
++/* The phase badge is the Monitor's own colours, repeated here so the strip is
++   not dependent on the Monitor page having been visited. */
++.chat-statebar .st-badge {
++  flex: none;
++  font-size: var(--st-fs-xs);
++}
++
++.chat-statebar__state [data-phase='reading'] {
++  background: var(--st-info-tint);
++  color: var(--st-info-text);
++  border-color: transparent;
++}
++
++.chat-statebar__state [data-phase='generating'] {
++  background: var(--st-accent-tint);
++  color: var(--st-accent-text);
++  border-color: transparent;
++}
++
++.chat-statebar__state [data-phase='queued'] {
++  background: var(--st-warn-tint);
++  color: var(--st-warn-text);
++  border-color: transparent;
++}
++
++.chat-statebar__state [data-phase='error'] {
++  background: var(--st-danger-tint);
++  color: var(--st-danger-text);
++  border-color: transparent;
++}
++
++/* Idle is the quietest thing on the strip: it should not look like work. */
++.chat-statebar__state [data-phase='idle'] {
++  background: color-mix(in srgb, var(--st-ink) 8%, transparent);
++  color: var(--st-ink-muted);
++  border-color: transparent;
++}
++
++/* Loading keeps the accent but reads as a wait, not an answer. */
++.chat-statebar__state [data-phase='loading'] {
++  background: var(--st-accent-tint);
++  color: var(--st-accent-text);
++  border-color: transparent;
++}
++
++.chat-statebar__model,
++.chat-statebar__detail {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++/* The way to the full dashboard. Quietest control in the box, same treatment
++   the chat toolbar gives its own buttons. */
++.chat-statebar__head .st-btn--icon {
++  flex: none;
++  width: 28px;
++  height: 28px;
++  border: 1px solid transparent;
++  border-radius: var(--st-r-pill);
++  background: transparent;
++  color: var(--st-ink-muted);
++}
++
++.chat-statebar__head .st-btn--icon:hover:not(:disabled) {
++  background: var(--st-fill-hover, color-mix(in srgb, var(--st-ink) 6%, transparent));
++  border-color: var(--st-line);
++  color: var(--st-ink);
++}
++
++.chat-statebar__reading {
++  display: flex;
++  justify-content: space-between;
++  gap: 6px 18px;
++  min-width: 0;
++  color: var(--st-ink-soft);
++}
++
++/* The bar is the one thing allowed to stretch; it is what shows a long prompt
++   being read as one continuous motion. */
++.chat-statebar__state .st-progress {
++  width: 100%;
++}
++
++/* ------------------------------------------------------------------- speed */
++.chat-statebar__speed {
++  /* Figures left, chart right — the Monitor's card split in half horizontally
++     instead of stacked vertically. */
++  align-items: center;
++}
++
++.chat-statebar__speed-copy {
++  min-width: 0;
++  flex: 1 1 auto;
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++}
++
++.chat-statebar__speed-copy .st-metric__label {
++  font-size: var(--st-fs-xs);
++  gap: 6px;
++}
++
++.chat-statebar__speed-copy .st-metric__label .st-icon {
++  flex: none;
++}
++
++/* Same note the Monitor's speed card carries: where the number came from. */
++.chat-statebar__speed-copy .monitor-metric__source {
++  margin-left: auto;
++  color: var(--st-ink-muted);
++  font-size: var(--st-fs-xs);
++  font-weight: 400;
++}
++
++.chat-statebar__speed-values {
++  display: flex;
++  justify-content: space-between;
++  gap: 12px;
++  min-width: 0;
++}
++
++.chat-statebar__speed-values > div {
++  min-width: 0;
++}
++
++.chat-statebar__speed-values > div:last-child {
++  text-align: right;
++}
++
++/* Smaller than the Monitor's 22–32px: this is a strip, not a dashboard tile. */
++.chat-statebar .st-metric__value {
++  font-size: clamp(17px, 1.5vw, 22px);
++  overflow-wrap: anywhere;
++}
++
++.chat-statebar .st-metric__unit {
++  font-size: 11px;
++  white-space: nowrap;
++}
++
++.chat-statebar__sub {
++  margin-top: 3px;
++  line-height: 1.35;
++  overflow-wrap: anywhere;
++}
++
++/* The chart takes the right half of the speed box and sets the strip's height
++   (the sparkline is 32px), which is what keeps the band narrow. */
++.chat-statebar__speed-chart {
++  flex: 1 1 46%;
++  min-width: 120px;
++  position: relative;
++}
++
++.chat-statebar__speed-chart .monitor-spark {
++  height: 32px;
++}
++
++.chat-statebar__speed-chart .monitor-spark > svg {
++  display: block;
++  width: 100%;
++  height: 32px;
++  overflow: visible;
++}
++
++.chat-statebar__speed-chart .spark__readout {
++  z-index: 2;
++  top: -28px;
++  max-width: max(100%, 240px);
++  font-size: 11px;
++  white-space: normal;
++}
++
++/* ------------------------------------------------------------------ narrow */
++@media (max-width: 900px) {
++  .chat-statebar {
++    grid-template-columns: minmax(0, 1fr);
++    gap: 8px;
++    padding-inline: 16px;
++  }
++
++  .chat-statebar__speed-chart {
++    min-width: 90px;
++  }
++}
++
++@media (max-width: 620px) {
++  .chat-statebar__speed-copy {
++    flex: 0 0 auto;
++  }
++
++  .chat-statebar__speed-chart {
++    display: none;
++  }
++
++  .chat-statebar__detail {
++    display: none;
++  }
++
++  /* At this width the detail line and the model name compete for room; keep
++     the phase, which is the reason the strip exists. */
++  .chat-statebar__model {
++    display: none;
++  }
++}
++
++/* Focus mode hides all chat chrome, but the strip survives on purpose: it is
++   the one thing that says what the model is doing, and replacing the FocusBar's
++   two-word state with a real progress bar and live speed is the improvement this
++   strip brings to that mode. The keys and the way out stay in the FocusBar, so
++   nothing here duplicates them and nothing here disappears. */
++
++/* Reduced motion: the indeterminate bar stops sliding and the strip does not
++   re-animate on each frame. */
++@media (prefers-reduced-motion: reduce) {
++  .chat-statebar__state .st-progress--indeterminate .st-progress__bar {
++    animation: none;
++    width: 100% !important;
++    opacity: .5;
++  }
++}
++
++html[data-motion='reduced'] .chat-statebar__state .st-progress--indeterminate .st-progress__bar {
++  animation: none;
++  width: 100% !important;
++  opacity: .5;
++}
+-- 
+2.49.0.windows.1
+

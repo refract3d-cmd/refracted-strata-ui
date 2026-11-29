@@ -1,0 +1,167 @@
+/* --------------------------------------------------------------------------
+   The thinking band — the model's chain of thought as its own slice, under
+   the state strip and above the conversation.
+
+   Layout: a full-width band with a one-line header (what it is doing, and how
+   long) over a scrolling body that follows the newest line. It is deliberately
+   NOT capped at the transcript's prose measure: reasoning is followed rather
+   than read as a paragraph, and wrapping it to 56 characters turned a
+   five-minute think into a tall narrow column with most of the window empty.
+   So the text runs edge to edge inside the band's own padding.
+
+   Type: the body uses the reader's chat size (--st-content-fs) and the same
+   line-height as a reply, at full width — thinking is part of the conversation,
+   not a caption about it. The header stays UI chrome (xs), like the strip's.
+
+   Height: it grows with the think up to one custom property on the band, so a
+   two-line think does not sit in a tall empty box and a twenty-minute think does
+   not eat the transcript. A drag handle can retune that cap later without
+   touching the component. When there is nothing to show the band collapses to
+   its header instead of holding an empty slice, and the reader can close it the
+   same way from the header row: the two cases share the rules below, because
+   both leave just the line that says what the model is doing.
+   -------------------------------------------------------------------------- */
+
+.chat-thinking {
+  --st-thinking-h: clamp(112px, 22vh, 320px);
+
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 24px 10px;
+  border-bottom: 1px solid var(--st-line);
+  background: var(--st-surface-2);
+  color: var(--st-ink);
+}
+
+/* ------------------------------------------------------------------ header */
+.chat-thinking__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--st-fs-xs);
+  color: var(--st-ink-muted);
+}
+
+.chat-thinking__head .st-icon {
+  flex: none;
+}
+
+/* The one word that says whether the model is thinking or has stopped. */
+.chat-thinking__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--st-ink-soft);
+}
+
+/* While it thinks, the label carries the accent the strip's Generating badge
+   uses — the band is the same news in a different place, not a new colour. */
+.chat-thinking[data-live] .chat-thinking__label {
+  color: var(--st-accent-text);
+}
+
+.chat-thinking__meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The two header buttons: the way back down after you scrolled up to read an
+   earlier passage, and closing the band when the think is not what you are
+   reading. Same chrome, so one rule. */
+.chat-thinking__jump,
+.chat-thinking__toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--st-accent-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* The chevron points the way the click takes you: up to fold the band to its
+   header, down to open it again. Mirrors `.rz__chev`, the in-chat reasoning
+   line, so a closed think looks like a closed think everywhere in the app. */
+.chat-thinking__toggle .st-icon {
+  transition: transform var(--st-dur) var(--st-ease);
+}
+
+.chat-thinking__toggle[aria-expanded='true'] .st-icon {
+  transform: rotate(180deg);
+}
+
+/* -------------------------------------------------------------------- body */
+.chat-thinking__body {
+  flex: 1 1 auto;
+  min-height: 40px;
+  max-height: var(--st-thinking-h);
+  overflow: auto;
+  scrollbar-width: thin;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  /* The reader's chat size, and the same line-height a reply gets. */
+  font-size: var(--st-content-fs, 12px);
+  line-height: calc(var(--st-content-fs, 12px) * 1.62);
+  color: var(--st-ink-soft);
+}
+
+/* The band at its header row only — either because there is nothing to show, or
+   because the reader closed it to get the room back for the conversation. The
+   header stays, so the line that says what the model is doing is still there. */
+.chat-thinking[data-empty='true'],
+.chat-thinking[data-collapsed='true'] {
+  gap: 0;
+  padding-bottom: 8px;
+}
+
+.chat-thinking[data-empty='true'] .chat-thinking__body,
+.chat-thinking[data-collapsed='true'] .chat-thinking__body {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ narrow */
+@media (max-width: 900px) {
+  .chat-thinking {
+    --st-thinking-h: clamp(104px, 26vh, 300px);
+    padding-inline: 16px;
+  }
+}
+
+@media (max-width: 620px) {
+  /* On a phone the transcript is the thing you came for; keep the think short. */
+  .chat-thinking {
+    --st-thinking-h: clamp(88px, 22vh, 220px);
+  }
+
+  .chat-thinking__meta {
+    display: none;
+  }
+}
+
+/* Reduced motion: the chevron stops turning, the click still works. Same shape
+   as the strip's rule — the media query for the system setting, the attribute
+   for when motion is set to reduced in Settings. */
+@media (prefers-reduced-motion: reduce) {
+  .chat-thinking__toggle .st-icon {
+    transition: none;
+  }
+}
+
+html[data-motion='reduced'] .chat-thinking__toggle .st-icon {
+  transition: none;
+}
+
+/* Focus mode hides the chat toolbar but keeps this band and the strip: it is
+   what says what the model is doing, which is the reason focus mode still has
+   a bar at all. */

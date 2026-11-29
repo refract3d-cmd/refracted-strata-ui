@@ -1,0 +1,87 @@
+From 41a3925f5176378fc12122843b3b7f31d4569c10 Mon Sep 17 00:00:00 2001
+From: StrataUI custom build <strataui@local>
+Date: Tue, 17 Nov 2026 11:34:45 -0400
+Subject: [PATCH] [GUI] the thinking band keeps following while a turn calls
+ tools
+
+The band only scrolled while the turn counted as thinking (no answer text yet). A turn that calls tools, or an API model that interleaves thinking with its tool calls, keeps sending reasoning after its first content token, and the store stamps reasoningMs at that first token - so live went false and the band parked at the top while new lines arrived below it. It now follows the text itself, the way ReasoningBlock does, re-arms when the body reappears after a collapse, and offers Jump to latest whenever there is text and you are not at the bottom.
+---
+ apps/host/server/inference.mjs                | 12 ++++++++--
+ apps/host/src/components/ChatThinkingFlow.tsx | 23 ++++++++++++++-----
+ 2 files changed, 27 insertions(+), 8 deletions(-)
+
+diff --git a/apps/host/server/inference.mjs b/apps/host/server/inference.mjs
+index bb164dab0..5a28b1c5a 100644
+--- a/apps/host/server/inference.mjs
++++ b/apps/host/server/inference.mjs
+@@ -533,10 +533,18 @@ async function demoCompletion({ message, modelLabel, onFrame, signal, engine, ca
+   const chunks = tokenize(demoAnswer(message, variety));
+   const started = Date.now();
+   let emitted = 0;
+-
+-  for (const chunk of chunks) {
++  // With the demo thinking pass on, one more think arrives *after* the answer has
++  // started — that is what an API model does between the tool calls it proposes,
++  // and it is the case a chat screen gets wrong when it only follows reasoning
++  // while there is no answer text yet. Off unless the environment asks for it.
++  const interleave = process.env.STRATA_DEMO_REASONING === '1' ? tokenize('\nChecking that against what I already said, before I go on.') : [];
++  const interleaveAt = Math.floor(chunks.length / 3);
++
++  for (let i = 0; i < chunks.length; i++) {
++    const chunk = chunks[i];
+     signal?.throwIfAborted();
+     onFrame({ type: 'delta', text: chunk });
++    if (interleave.length && i === interleaveAt) onFrame({ type: 'reasoning', text: interleave.join('') });
+     emitted += estimateTokens(chunk);
+     if (emitted % 3 === 0) {
+       const seconds = Math.max(0.001, (Date.now() - started) / 1000);
+diff --git a/apps/host/src/components/ChatThinkingFlow.tsx b/apps/host/src/components/ChatThinkingFlow.tsx
+index 8a73c703f..20597aa20 100644
+--- a/apps/host/src/components/ChatThinkingFlow.tsx
++++ b/apps/host/src/components/ChatThinkingFlow.tsx
+@@ -34,17 +34,24 @@ export function ChatThinkingFlow({ message, streaming }: { message: ChatMessage
+   const elapsed = useElapsed(startedAt, live);
+   const figures = chatThinkingFigures(message, elapsed, streaming);
+ 
+-  // The newest line stays in view while the think grows, until you scroll up.
++  // The newest line stays in view while the text grows, until you scroll up.
++  // Deliberately not gated on "thinking": a turn that calls tools keeps thinking
++  // after its answer has started, and an API model interleaves thinking with the
++  // tool calls it proposes, so gating here is exactly what left the band parked
++  // at the top showing new lines where they arrived. `ReasoningBlock` follows the
++  // text itself for the same reason.
+   useEffect(() => {
+-    if (figures.live && stick && body.current) body.current.scrollTop = body.current.scrollHeight;
+-  }, [figures.text, stick, figures.live]);
+-  // A new turn starts at its beginning and follows again.
++    if (stick && body.current) body.current.scrollTop = body.current.scrollHeight;
++  }, [figures.text, stick]);
++  // A new turn starts at its beginning and follows again — and so does the body
++  // when it reappears after the band collapsed to just its header, which is a
++  // fresh element parked at scrollTop 0.
+   useEffect(() => {
+     setStick(true);
+     requestAnimationFrame(() => {
+       if (body.current) body.current.scrollTop = body.current.scrollHeight;
+     });
+-  }, [message?.id]);
++  }, [message?.id, figures.showBody]);
+ 
+   return (
+     <section
+@@ -58,7 +65,11 @@ export function ChatThinkingFlow({ message, streaming }: { message: ChatMessage
+         <span className="chat-thinking__label" role="status">{tr(figures.label)}</span>
+         {figures.meta ? <span className="chat-thinking__meta xs muted">{tr(figures.meta)}</span> : null}
+         <span className="spacer"/>
+-        {figures.live && !stick ? (
++        {/* The way back, for as long as there is text to come back to — not only
++            while the model is thinking. Scrolling up in a finished think to read
++            its beginning left no button at all before, because by then the turn
++            had an answer and `live` was already false. */}
++        {figures.text && !stick ? (
+           <button type="button" className="chat-thinking__jump" onClick={() => setStick(true)}>
+             <Icon name="chevron" size={11}/>{tr("Jump to latest")}
+           </button>
+-- 
+2.49.0.windows.1
+

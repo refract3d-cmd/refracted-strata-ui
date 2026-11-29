@@ -1,0 +1,95 @@
+From f4dfbed729ae4f5b125dc60ecf972c3af7d683d2 Mon Sep 17 00:00:00 2001
+From: StrataUI custom build <strataui@local>
+Date: Mon, 16 Nov 2026 19:43:18 -0400
+Subject: [PATCH] [GUI] give the transcript back two rows: slimmer chat bar,
+ readouts beside the composer
+
+The chat toolbar goes from 64px to 46px (its icon buttons to 32px), and on a chat column of 1400px or more the three session readouts move into the empty room right of the composer box instead of taking a row under it.
+---
+ apps/host/src/main.tsx                |  1 +
+ apps/host/src/styles/chat-density.css | 61 +++++++++++++++++++++++++++
+ 2 files changed, 62 insertions(+)
+ create mode 100644 apps/host/src/styles/chat-density.css
+
+diff --git a/apps/host/src/main.tsx b/apps/host/src/main.tsx
+index 128c59b28..3cf27dc84 100644
+--- a/apps/host/src/main.tsx
++++ b/apps/host/src/main.tsx
+@@ -34,6 +34,7 @@ void translationsReady().then(() => {
+ import './styles/annotation-fixes.css';
+ import './styles/chat-statebar.css';
+ import './styles/chat-thinking.css';
++import './styles/chat-density.css';
+ import './styles/monitor.css';
+ import './styles/time-skip.css';
+ 
+diff --git a/apps/host/src/styles/chat-density.css b/apps/host/src/styles/chat-density.css
+new file mode 100644
+index 000000000..d8e0c65e0
+--- /dev/null
++++ b/apps/host/src/styles/chat-density.css
+@@ -0,0 +1,61 @@
++/* --------------------------------------------------------------------------
++   Two ways this build spends less of the window on chrome and more on the
++   conversation.
++
++   1. The bar above the chat. Upstream sizes it with --st-header-h (64px), which
++      is what a screen header needs when it carries a title beside 42px buttons
++      (app.css:776 makes every .st-btn 42px tall). The chat row carries a
++      one-line title, a model badge, the subagents chip and icon buttons — none
++      of which is taller than 30px — so it takes 46px, and its icon buttons are
++      capped to 32px (the size the sidebar's tool rows already use) so the bar
++      keeps air around them rather than crowding them.
++
++   2. The three session readouts under the composer (tok/s · total tokens · % of
++      context). They cost a row of ~35px at every width, while on a wide chat the
++      room to the right of the composer box — between its edge and the
++      transcript's scrollbar — is empty. When that room is wide enough for them
++      (a chat column of at least 1400px) they move into it, stacked and
++      right-aligned next to the box, and the composer gives the row back to the
++      transcript. Below that width, or with a preview panel open and narrowing
++      the column, they stay exactly where upstream puts them.
++   -------------------------------------------------------------------------- */
++
++/* -------------------------------------------------------- the chat's top bar */
++/* The toolbar is a sibling of `.chatcol`, not inside it, so these are written on
++   the bar itself; this file loads after app.css, which is what lets a plain
++   `.chat-toolbar` selector take the height from app.css:5645. */
++.chat-toolbar {
++  --st-chatbar-h: 46px;
++  height: var(--st-chatbar-h);
++  min-height: var(--st-chatbar-h);
++}
++
++.chat-toolbar__conversation .st-btn--icon,
++.chat-toolbar__previews .st-btn--icon {
++  width: 32px;
++  height: 32px;
++}
++
++/* ---------------------------------------------------------------- the room */
++/* The composer column is the query container, so opening a preview panel — which
++   narrows it — moves the readouts back under the box on its own. */
++.chatcol .composerwrap {
++  container-type: inline-size;
++  container-name: chat-composer;
++}
++
++@container chat-composer (min-width: 1400px) {
++  .chatcol .telemetry {
++    position: absolute;
++    /* `.composer__inner` is the containing block, centred inside the composer's
++       28px padding, so the room from its right edge to the chat column's edge is
++       (column - 56 - 864)/2 + 28. Take all of it and keep back 27px: 11px is the
++       transcript's scrollbar and 16px is air beside it. */
++    right: calc(((100cqw - 56px - 864px) / 2 + 1px) * -1);
++    bottom: 6px;
++    min-height: 0;
++    flex-direction: column;
++    align-items: flex-end;
++    gap: 6px;
++  }
++}
+-- 
+2.49.0.windows.1
+
