@@ -62,16 +62,8 @@ one: collapsed until you ask, and the summary still counts the steps as they arr
 
 ## Screenshots
 
-Add your own to `screenshots/` (they are not committed here). To take them safely, run the UI against a
-simulated engine in a throwaway data folder — no model, no GPU, nothing real:
 
-```powershell
-.\scripts\preview.ps1 -HostDir <path to app\host of a built checkout> -Port 9100
-# open http://localhost:9100
-```
-
-The preview host shows an idle simulated engine, so the strip reads *Idle / Speed Unavailable* there; the
-band needs `STRATA_DEMO_REASONING=1`, which `preview.ps1` sets.
+Screenshots in  `screenshots/` showing the thinking band collapsed and expanded. 
 
 ---
 
