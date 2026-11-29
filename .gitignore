@@ -1,0 +1,15 @@
+# Local build and preview artifacts — never commit these.
+node_modules/
+dist/
+_scratch/
+*.log
+*.bak
+.DS_Store
+Thumbs.db
+
+# A Strata checkout cloned next to this repo for building (see scripts/build-and-swap.ps1).
+/Strata/
+/worktrees/
+
+# Screenshots taken from a live store rather than the simulated preview.
+screenshots/live/
