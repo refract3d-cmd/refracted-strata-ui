@@ -1,0 +1,8 @@
+# Keep sources and patches byte-stable across platforms: they are applied with git apply,
+# which cares about line endings.
+* text=auto eol=lf
+*.patch -text
+*.png binary
+*.jpg binary
+*.ps1 text eol=crlf
+*.bat text eol=crlf
