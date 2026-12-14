@@ -1,0 +1,77 @@
+/* --------------------------------------------------------------------------
+   The chat's top bar, half as tall.
+
+   Upstream sizes the bar with --st-header-h (64px), which is a screen-header
+   token: it also gives the transcript its room to scroll under the floating
+   bar, and the preview / time-skip panels their offset beneath it (liquid.css
+   8. Desktop Chat). So the bar's own height and the room it reserves are the
+   same number, and cutting one without the other leaves a gap in the
+   transcript instead of closing the row.
+
+   What actually sits in this row is one line of title, the model badge, the
+   project pill, the subagents chip, the context meter and the icon buttons.
+   None of them is taller than 36px, and the bar carried 4px of padding on top
+   and bottom plus a 64px track - so most of the row was air. Setting the token
+   to 34px inside the chat's .main (only there: every other screen keeps its
+   64px header) shrinks the bar and the room it reserves together, and the
+   controls are capped to 30px so they sit inside it without crowding. Nothing
+   here changes a font size.
+
+   Under 768px the bar is upstream's own 44px row again: at that width the
+   title, badge and pill already wrap against the edges and the reserve is not
+   floating over the transcript.
+   -------------------------------------------------------------------------- */
+
+@media (min-width: 768px) {
+  .main:has(> .chat-toolbar) {
+    --st-header-h: 34px;
+    --st-chatbar-h: var(--st-header-h);
+  }
+  /* The row's own vertical padding is what made its 64px track look like a gap:
+     the controls are centred, so dropping it lets them sit inside the bar
+     instead of poking past its edge. */
+  .chat-toolbar {
+    padding-block: 0;
+  }
+}
+
+/* The controls that upstream gave 36-42px of height, sized to fit the row.
+   Written with `.main` ahead of them so they also win against the rail-mode
+   sizing app.css gives the same buttons when the sidebar collapses. */
+.main .chat-toolbar .st-btn--icon {
+  width: calc(30px * var(--st-ui-scale));
+  height: calc(30px * var(--st-ui-scale));
+}
+
+.main .chat-toolbar .header-context-meter {
+  height: calc(28px * var(--st-ui-scale));
+}
+
+.main .chat-toolbar .chat-folder-pill {
+  height: calc(26px * var(--st-ui-scale));
+}
+
+.main .chat-toolbar .chat-agents {
+  padding-block: 4px;
+}
+
+/* The bar floats. At this width liquid.css takes the chat header out of the
+   flow (`position: absolute`) and instead gives the transcript a top padding of
+   --st-header-h + 20px so its first line clears the overlay. Our two bands sit
+   in that same flow, above the transcript, so they would start at the very top
+   of the window and slide under the floating bar. The fix is the clearance
+   itself: put it on whichever band is first (the strip renders nothing until
+   /api/monitor has answered, so the thinking band can be the first child too),
+   and take the transcript's own padding back, because it is already below us.
+   Same for the preview panels and the resize handle, which are inside the
+   chatsplit that our bands push down. */
+@media (min-width: 768px) {
+  .app:not([data-focus='true']) .main:has(> .chat-toolbar) > .chat-thinking,
+  .app:not([data-focus='true']) .main:has(> .chat-toolbar) > .chat-statebar {
+    margin-top: calc(var(--st-header-h) + 20px);
+  }
+  /* Only the first of the two takes the clearance; the one after it is already below it. */
+  .app:not([data-focus='true']) .main:has(> .chat-toolbar) > .chat-statebar + .chat-thinking {
+    margin-top: 0;
+  }
+}

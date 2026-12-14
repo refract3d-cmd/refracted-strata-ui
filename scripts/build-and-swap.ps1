@@ -1,10 +1,10 @@
 <#
 build-and-swap.ps1 — put the refracted UI into an installed Strata app, or take it back out.
 
-  .\scripts\build-and-swap.ps1 -Repo C:\src\Strata -Tag v0.2.23 -Install "C:\Program Files\Strata"
+  .\scripts\build-and-swap.ps1 -Repo C:\src\Strata -Tag v0.2.30 -Install "C:\Program Files\Strata"
         Build our build against that tag and mirror it into <Install>\host\dist.
 
-  .\scripts\build-and-swap.ps1 -Install "C:\Program Files\Strata" -Source C:\src\refracted-strata-ui\dist-0.2.23
+  .\scripts\build-and-swap.ps1 -Install "C:\Program Files\Strata" -Source C:\src\refracted-strata-ui\dist-0.2.30
         Skip the build; mirror an already built folder (its BUILD-INFO.txt must name the tag).
 
   .\scripts\build-and-swap.ps1 -Install "C:\Program Files\Strata" -Restore
@@ -13,12 +13,15 @@ build-and-swap.ps1 — put the refracted UI into an installed Strata app, or tak
 Quit Strata before swapping: the app serves these files and its webview can hold some of them, so a
 file can be skipped mid-copy. After any swap the script re-reads index.html and compares hashes.
 
-Nothing outside <Install>\host\dist and <Install>\host\dist-orig is touched: models, chats, settings,
-tuning and the app's own server code stay as they are.
+Nothing outside <Install>\host\dist, <Install>\host\dist-orig and <Install>\host\server\index.mjs is
+touched: models, chats, settings and tuning stay as they are. The folder rail needs six lines in the host's
+server code, so the build flow also copies the tree's server\index.mjs over the install's, keeping the
+shipped file once at host\server\index-orig.mjs; -Restore puts it back. Never copy server\inference.mjs:
+its demo-reasoning change is dev-only and lives in the build tree.
 #>
 param(
   [string]$Repo,                       # a Strata git checkout (clone https://github.com/Niko1221/Strata)
-  [string]$Tag = 'v0.2.23',            # the tag matching the installed app version
+  [string]$Tag = 'v0.2.30',            # the tag matching the installed app version
   [string]$Install = '',               # the installed app folder (contains host\dist)
   [string]$Source = '',                # an already built dist to mirror instead of building
   [switch]$Restore,
@@ -29,6 +32,7 @@ $ErrorActionPreference = 'Stop'
 $thisRoot = Split-Path $PSScriptRoot -Parent
 $distDir   = if ($Install) { Join-Path $Install 'host\dist' } else { '' }
 $backupDir = if ($Install) { Join-Path $Install 'host\dist-orig' } else { ''}
+$ServerFile = ''                       # the build tree's patched server\index.mjs, when there is one
 
 function ReadInstalledVersion([string]$install) {
   $pkg = Join-Path $install 'host\package.json'
@@ -40,6 +44,11 @@ if ($Restore) {
   if (-not (Test-Path $backupDir)) { Write-Host "Nothing to restore: $backupDir does not exist." -ForegroundColor Yellow; exit 1 }
   if (Test-Path $distDir) { Remove-Item $distDir -Recurse -Force }
   Move-Item $backupDir $distDir
+  $srvOrig = Join-Path $Install 'host\server\index-orig.mjs'
+  if (Test-Path $srvOrig) {
+    Copy-Item $srvOrig (Join-Path $Install 'host\server\index.mjs') -Force
+    Write-Host 'The shipped server file is back too.' -ForegroundColor Green
+  }
   Write-Host "Shipped UI is back at $distDir. Start Strata again." -ForegroundColor Green
   exit 0
 }
@@ -73,16 +82,9 @@ if ($Source) {
   if (-not (Test-Path $hostDir)) { Write-Host "No host folder in this tag (looked for app\host and apps\host)." -ForegroundColor Yellow; exit 1 }
   $srcRoot = Join-Path $hostDir 'src'
 
-  # 1. the files we add
-  foreach ($rel in Get-ChildItem (Join-Path $thisRoot 'files') -Recurse -File) {
-    $target = $rel.FullName.Substring((Join-Path $thisRoot 'files').Length + 1)
-    $target = $target -replace '^app\\host\\src\\', ''
-    $dst = Join-Path $srcRoot $target
-    New-Item -ItemType Directory -Force -Path (Split-Path $dst -Parent) | Out-Null
-    Copy-Item $rel.FullName $dst -Force
-  }
-
-  # 2. the edits to upstream files: prefer the delta patch for this tag
+  # 1. put our work on the tree. When the delta patch for this tag exists it carries the added
+  #    files AND the edits to upstream files, so it is the whole job - do not copy files/ over it
+  #    (git apply --3way refuses new-file hunks onto files that already sit there untracked).
   $delta = Join-Path $thisRoot ("patches\delta-" + $Tag + ".patch")
   if (Test-Path $delta) {
     Push-Location $buildTree
@@ -95,7 +97,15 @@ if ($Source) {
       exit 2
     }
   } else {
-    Write-Host "No delta patch for $Tag. Apply the edits from docs/reapply.md by hand (the added files are already copied)." -ForegroundColor Yellow
+    # 2. no delta for this tag: drop in the files we add, then the upstream edits go by hand
+    foreach ($rel in Get-ChildItem (Join-Path $thisRoot 'files') -Recurse -File) {
+      $target = $rel.FullName.Substring((Join-Path $thisRoot 'files').Length + 1)
+      $target = $target -replace '^app\\host\\src\\', ''
+      $dst = Join-Path $srcRoot $target
+      New-Item -ItemType Directory -Force -Path (Split-Path $dst -Parent) | Out-Null
+      Copy-Item $rel.FullName $dst -Force
+    }
+    Write-Host "No delta patch for $Tag. The added files are copied; apply the edits from docs/reapply.md by hand." -ForegroundColor Yellow
   }
 
   # 3. build
@@ -107,6 +117,7 @@ if ($Source) {
   } finally { Pop-Location }
 
   $Source = Join-Path $hostDir 'dist'
+  $ServerFile = Join-Path $hostDir 'server\index.mjs'
   $builtVersion = $Tag.TrimStart('v')
   Set-Content -Path (Join-Path $Source 'BUILD-INFO.txt') -Value ("Built from $Tag, $(Get-Date -Format 'yyyy-MM-dd HH:mm'), by refracted-strata-ui build-and-swap.ps1.") -Encoding ASCII
 }
@@ -143,4 +154,19 @@ foreach ($f in Get-ChildItem $Source -Recurse -File) {
   if ((Get-FileHash $f.FullName -Algorithm SHA256).Hash -ne (Get-FileHash $dst -Algorithm SHA256).Hash) { $mismatch++ }
 }
 Write-Host "files differing from the source build: $mismatch" -ForegroundColor $(if ($mismatch) { 'Red' } else { 'Green' })
+
+# the folder rail's six server lines: the build flow carries them, -Source does not
+if ($ServerFile -and (Test-Path $ServerFile)) {
+  $srvDir = Join-Path $Install 'host\server'
+  $srvOrig = Join-Path $srvDir 'index-orig.mjs'
+  if (-not (Test-Path $srvOrig)) {
+    Copy-Item (Join-Path $srvDir 'index.mjs') $srvOrig -Force
+    Write-Host "shipped server file kept at $srvOrig" -ForegroundColor Green
+  }
+  Copy-Item $ServerFile (Join-Path $srvDir 'index.mjs') -Force
+  Write-Host 'folder rail server line copied into the install' -ForegroundColor Green
+} else {
+  Write-Host "Note: -Source mirrors the dist only. Copy the built tree's server\index.mjs over the install's if you want the folder rail on the chat's own folder." -ForegroundColor DarkGray
+}
+
 Write-Host 'Start Strata again to see it.' -ForegroundColor Green
