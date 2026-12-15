@@ -6,7 +6,9 @@ replaces the host's `server\index.mjs`, so the folder rail's six server lines ar
 an update undoes the swap rather than deleting it: read `index.html` before judging what is installed.
 
 The whole job after an update: build against the tag the install came from, mirror the result back in,
-copy the server file, and restart Strata (a running app does not pick up a swapped `host\dist`).
+and copy the server file. The swapped UI shows when Strata next restarts (a running app does not pick up
+a swapped `host\dist`) — that restart is not part of the procedure and may come later; every check is
+file-level.
 
 ## What exists here
 
