@@ -83,7 +83,7 @@ copies that one file and keeps the shipped copy once.
 
 ```powershell
 git clone https://github.com/Niko1221/Strata
-.\scripts\build-and-swap.ps1 -Repo .\Strata -Tag v0.2.31 -Install "<your Strata install folder>"
+.\scripts\build-and-swap.ps1 -Repo .\Strata -Tag v0.2.32 -Install "<your Strata install folder>"
 ```
 
 Quit Strata first (its webview can hold files while they are replaced), and start it again afterwards — a
@@ -110,8 +110,8 @@ procedure, including the hand-fix anchors if a patch ever fails to apply.
 | Path | What it is |
 | --- | --- |
 | `files/app/host/src/` | The nine files we add: three components, two libraries, four stylesheets. |
-| `patches/delta-v0.2.31.patch` | The current delta against tag `v0.2.31` — added files plus the edits to upstream's `Chat.tsx`, `main.tsx`, `app.css` and the folder rail's six server lines. Apply with `git apply --3way`. (Byte-identical to `delta-v0.2.30.patch`: upstream's v0.2.31 is engine/terminal work and touched none of our files.) |
-| `patches/delta-v0.2.30.patch` | The previous tag's delta — kept because the tag names it; identical content to the v0.2.31 one. |
+| `patches/delta-v0.2.32.patch` | The current delta against tag `v0.2.32` — added files plus the edits to upstream's `Chat.tsx`, `main.tsx`, `app.css` and the folder rail's six server lines. Apply with `git apply --3way`. (Byte-identical to `delta-v0.2.31.patch`: upstream's v0.2.32 is engine/terminal/drafting work and touched none of our files.) |
+| `patches/delta-v0.2.31.patch` | The previous tag's delta — kept because the tag names it; identical content to the v0.2.32 one. |
 | `patches/delta-v0.2.23.patch` | The six-part-era delta — the record of the two parts the build does not carry and of the dev-only demo server change. |
 | `patches/0001-…`, `part2…part4` | The original per-part patches, cut against v0.2.15. They are the record of what each part is, not the way to apply them on a modern tag. |
 | `scripts/build-and-swap.ps1` | Build onto a tag, mirror into an install, keep the shipped UI and server file, verify. `-Restore` undoes it. |
@@ -122,7 +122,7 @@ procedure, including the hand-fix anchors if a patch ever fails to apply.
 
 ## How this was checked
 
-Built against **v0.2.31** (tag commit `53f58154d`); the same sources also built cleanly against v0.2.30. `npm run typecheck` clean; `npm run build` clean; the
+Built against **v0.2.32** (tag commit `5b5df5c20`); the same sources also built cleanly against v0.2.30 and v0.2.31. `npm run typecheck` clean; `npm run build` clean; the
 repo's own `npm run audit` reports one violation that exists in upstream's own code at the same tag
 (`UseModelFiles.tsx`'s `files-list__role`), none of ours. Our additions add about **+23 kB of entry JS and
 +9.8 kB of CSS** over a pristine build of the tag — through v0.2.27 it was +19 kB / +6 kB; the base grew
@@ -132,7 +132,7 @@ under us at v0.2.28, not our additions. Marker counts from the built bytes, `.ma
 2, because upstream uses both itself now and ours add the rest.
 
 The strip and the band were measured in a browser on earlier builds (November 2026); the chat bar and the
-folder rail were rendered and measured at 1280×800, 820×1080 and 390×844. The v0.2.31 build itself is
+folder rail were rendered and measured at 1280×800, 820×1080 and 390×844. The v0.2.32 build itself is
 verified by typecheck, build, byte comparison and marker counts. Live streaming with a real engine has not
 been checked on any build. Say so plainly in any issue you open about it.
 

@@ -1,10 +1,10 @@
 <#
 build-and-swap.ps1 — put the refracted UI into an installed Strata app, or take it back out.
 
-  .\scripts\build-and-swap.ps1 -Repo C:\src\Strata -Tag v0.2.31 -Install "C:\Program Files\Strata"
+  .\scripts\build-and-swap.ps1 -Repo C:\src\Strata -Tag v0.2.32 -Install "C:\Program Files\Strata"
         Build our build against that tag and mirror it into <Install>\host\dist.
 
-  .\scripts\build-and-swap.ps1 -Install "C:\Program Files\Strata" -Source C:\src\refracted-strata-ui\dist-0.2.31
+  .\scripts\build-and-swap.ps1 -Install "C:\Program Files\Strata" -Source C:\src\refracted-strata-ui\dist-0.2.32
         Skip the build; mirror an already built folder (its BUILD-INFO.txt must name the tag).
 
   .\scripts\build-and-swap.ps1 -Install "C:\Program Files\Strata" -Restore
@@ -21,7 +21,7 @@ its demo-reasoning change is dev-only and lives in the build tree.
 #>
 param(
   [string]$Repo,                       # a Strata git checkout (clone https://github.com/Niko1221/Strata)
-  [string]$Tag = 'v0.2.31',            # the tag matching the installed app version
+  [string]$Tag = 'v0.2.32',            # the tag matching the installed app version
   [string]$Install = '',               # the installed app folder (contains host\dist)
   [string]$Source = '',                # an already built dist to mirror instead of building
   [switch]$Restore,

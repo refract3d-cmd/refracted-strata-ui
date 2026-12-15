@@ -13,7 +13,7 @@ copy the server file, and restart Strata (a running app does not pick up a swapp
 | Path | What it is |
 | --- | --- |
 | `files/app/host/src/...` | The nine files we **add** — drop-in copies: three components, two libraries, four stylesheets. From v0.2.16 the tree is `app/host`; before that it is `apps/host`. |
-| `patches/delta-v0.2.31.patch` | The current delta against tag `v0.2.31`: our added files plus the edits to upstream's `Chat.tsx`, `main.tsx`, `app.css` and the six server lines for the folder rail — in one patch. Apply with `git apply --3way`. Byte-identical to `delta-v0.2.30.patch` (v0.2.31 is engine/terminal work; upstream touched none of our files). |
+| `patches/delta-v0.2.32.patch` | The current delta against tag `v0.2.32`: our added files plus the edits to upstream's `Chat.tsx`, `main.tsx`, `app.css` and the six server lines for the folder rail — in one patch. Apply with `git apply --3way`. Byte-identical to `delta-v0.2.31.patch` (v0.2.32 is engine/terminal/drafting work; upstream touched none of our files). |
 | `patches/delta-v0.2.23.patch` | The six-part-era delta (v0.2.23), kept as the record of the two parts the build does not carry and of the dev-only demo-server change. Do not mix it with the current `files/` set. |
 | `patches/0001-…patch`, `part2…part4` | The original per-part patches, cut against v0.2.15 (`apps/host/` paths). Kept as the record of what each part is; they are not the way to apply anything on a modern tag. |
 | `scripts/build-and-swap.ps1` | Builds onto a tag, mirrors it into an install, keeps the shipped UI once at `host\dist-orig` and the shipped server file once at `host\server\index-orig.mjs`. `-Restore` puts both back. |
@@ -42,10 +42,10 @@ git worktree add ..\worktrees\wt-<tag> <tag>
 
 ```
 cd ..\worktrees\wt-<tag>
-git apply --3way <this repo>\patches\delta-v0.2.31.patch
+git apply --3way <this repo>\patches\delta-v0.2.32.patch
 ```
 
-The delta is cut against **v0.2.31** and applies to a clean tree of that tag with no conflicts. On a
+The delta is cut against **v0.2.32** and applies to a clean tree of that tag with no conflicts. On a
 different tag it may not — then copy the nine files from `files/` into `app/host/src/` (or
 `apps/host/src/`) and make these edits by hand:
 
@@ -105,7 +105,7 @@ Markers to count from the built bytes, excluding `.map` files: `chat-statebar`, 
 ours), so count the difference rather than looking for zero. Count markers by reading file bytes —
 line-oriented search tools skip very long minified lines and report false zeros.
 
-Known-red check: `npm run audit` on v0.2.28 through v0.2.31 reports one failure that is upstream's, not
+Known-red check: `npm run audit` on v0.2.28 through v0.2.32 reports one failure that is upstream's, not
 ours — `UseModelFiles.tsx` uses the class `files-list__role`, which upstream's `files.css` never defines.
 Don't "fix" it in our stylesheet; it disappears if upstream fixes it.
 
