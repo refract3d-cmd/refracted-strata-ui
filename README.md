@@ -116,7 +116,7 @@ procedure, including the hand-fix anchors if a patch ever fails to apply.
 | `patches/0001-…`, `part2…part4` | The original per-part patches, cut against v0.2.15. They are the record of what each part is, not the way to apply them on a modern tag. |
 | `scripts/build-and-swap.ps1` | Build onto a tag, mirror into an install, keep the shipped UI and server file, verify. `-Restore` undoes it. |
 | `scripts/preview.ps1` | Serve the built UI with a simulated engine and a throwaway data folder. |
-| `docs/reapply.md` | Re-applying after any Strata update: recipe, anchors, the encoding trap, verification. |
+| `docs/reapply.md` | Re-applying after any Strata update: recipe, anchors, the encoding trap, verification, and the repo-sync step. |
 
 ---
 

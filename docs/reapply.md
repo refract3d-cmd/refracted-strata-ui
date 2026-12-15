@@ -140,3 +140,12 @@ With `-Source` (an already built dist) the script mirrors the dist only — copy
 `server\index.mjs` over the install's yourself if you want the folder rail on the chat's own folder.
 
 **Undo:** `.\scripts\build-and-swap.ps1 -Install <install folder> -Restore`.
+
+## Step 6 — update, commit and push this repo
+
+The pass is not done until this repo shows it (it is the copy that syncs to GitHub):
+
+1. **The delta.** Copy the patch the pass cut into `patches/delta-v<tag>.patch`. When the release touched none of our files it is byte-identical to the previous delta — verify with a hash on both and say so in the commit; still add it under the new name, because the tag names it. When it did touch our files, refresh `files/app/host/src/...` (the nine added files) from the resolved tree too — compare content **ignoring CRLF**: the working tree and a build worktree can differ in line endings alone (`.gitattributes` keeps blobs LF), so raw hashes report false mismatches.
+2. **The version references.** `README.md`: the usage example's `-Tag`, the delta table (the old "current" row becomes "the previous tag's delta — kept because the tag names it; identical content") and the "How this was checked" paragraph, which names the new tag and commit. `docs/reapply.md`: the table row, the `git apply` example, the "cut against" line and the known-red audit range. `scripts/build-and-swap.ps1`: the header examples and the `$Tag` default.
+3. **The commit.** `[GUI] add the v<tag> delta; bump tag references`, plus a why-paragraph: what the release was, whether the sources changed, and how it was verified (clean `--3way` apply, typecheck, the known upstream audit failure, marker counts).
+4. **The push.** `git push origin main`, then `git status -sb` must show `## main...origin/main` with no ahead/behind.
