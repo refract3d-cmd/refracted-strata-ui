@@ -1,17 +1,19 @@
 <#
 build-and-swap.ps1 — put the refracted UI into an installed Strata app, or take it back out.
 
-  .\scripts\build-and-swap.ps1 -Repo C:\src\Strata -Tag v0.2.32 -Install "C:\Program Files\Strata"
+  .\scripts\build-and-swap.ps1 -Repo C:\src\Strata -Tag v0.2.33 -Install "C:\Program Files\Strata"
         Build our build against that tag and mirror it into <Install>\host\dist.
 
-  .\scripts\build-and-swap.ps1 -Install "C:\Program Files\Strata" -Source C:\src\refracted-strata-ui\dist-0.2.32
+  .\scripts\build-and-swap.ps1 -Install "C:\Program Files\Strata" -Source C:\src\refracted-strata-ui\dist-0.2.33
         Skip the build; mirror an already built folder (its BUILD-INFO.txt must name the tag).
 
   .\scripts\build-and-swap.ps1 -Install "C:\Program Files\Strata" -Restore
         Put the shipped UI back and remove ours.
 
-Quit Strata before swapping: the app serves these files and its webview can hold some of them, so a
-file can be skipped mid-copy. After any swap the script re-reads index.html and compares hashes.
+You do NOT need to quit Strata first: the swap is file-level, and the mirror completes even while the app
+runs (the webview can hold a file mid-copy at worst, and the hash re-check afterwards catches any skip). The
+swapped UI shows at Strata's next restart, whenever that comes. After any swap the script re-reads index.html
+and compares hashes.
 
 Nothing outside <Install>\host\dist, <Install>\host\dist-orig and <Install>\host\server\index.mjs is
 touched: models, chats, settings and tuning stay as they are. The folder rail needs six lines in the host's
@@ -21,7 +23,7 @@ its demo-reasoning change is dev-only and lives in the build tree.
 #>
 param(
   [string]$Repo,                       # a Strata git checkout (clone https://github.com/Niko1221/Strata)
-  [string]$Tag = 'v0.2.32',            # the tag matching the installed app version
+  [string]$Tag = 'v0.2.33',            # the tag matching the installed app version
   [string]$Install = '',               # the installed app folder (contains host\dist)
   [string]$Source = '',                # an already built dist to mirror instead of building
   [switch]$Restore,
