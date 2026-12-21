@@ -1,0 +1,1563 @@
+diff --git a/app/host/server/index.mjs b/app/host/server/index.mjs
+index 537055654..c9f4ca833 100644
+--- a/app/host/server/index.mjs
++++ b/app/host/server/index.mjs
+@@ -2134,6 +2134,12 @@ async function api(req, res, path, method, url) {
+   }
+ 
+   if (path === '/api/workspace') {
++    // A chat's own folder, when asked for: the same resolution every other file route
++    // uses (the folder chosen for the chat, else the one its agent worked in, else the
++    // default). Without this the listing always shows the primary workspace, which is
++    // not where a chat that moved folders actually lives.
++    const session = url.searchParams.get('session');
++    if (session) return json(res, 200, workspaceListing(chatRoot(session)));
+     const root = url.searchParams.get('root');
+     const found = root ? workspaces.find((w) => w.id === root) : null;
+     // A stale id from a saved session falls back to the primary root rather than
+diff --git a/app/host/src/components/ChatStateStrip.tsx b/app/host/src/components/ChatStateStrip.tsx
+new file mode 100644
+index 000000000..95728f1f5
+--- /dev/null
++++ b/app/host/src/components/ChatStateStrip.tsx
+@@ -0,0 +1,121 @@
++import { tr } from '../lib/i18n';
++import { chatStateFigures, type ChatStateFigures } from '../lib/chat-state-strip';
++import { Bar, Icon, IconBtn } from './ui';
++import { ReferenceSpark } from './charts';
++import { useStore } from '../lib/store';
++import { useNative } from '../lib/native';
++import { nativeMonitorData, withHostSensors } from '../lib/native-monitor';
++import { hasReading } from '../lib/monitor-hardware';
++import { go } from '../lib/store';
++
++/**
++ * The Monitor's Model state and Speed cards, kept in a chat as one narrow strip.
++ *
++ * The point is that you never have to leave the conversation to find out whether
++ * the model is reading your prompt, thinking, or writing the answer, and how fast
++ * it is doing it — a chat that reasons for minutes at a time otherwise asks you
++ * to scroll back through the transcript to work that out.
++ *
++ * Both halves are the Monitor's own figures from the same telemetry:
++ *   left  — phase badge, one-line reading, detail, progress bar;
++ *   right — the Speed card re-laid-out sideways (figures on the left half of the
++ *           box, the last-60-second chart on the right half) so the strip stays
++ *           narrow instead of doubling as a dashboard.
++ *
++ * Nothing here calls the network: the host already pushes monitor frames each
++ * second, and this reads the copy the store keeps.
++ */
++export function ChatStateStrip() {
++  const native = useNative();
++  const inventory = useStore(s => s.hardware);
++  const storedLive = useStore(s => s.monitor);
++  const serving = useStore(s => s.serving);
++
++  // One engine: its own figures. Several: the one actually working, so the strip
++  // says what is busy rather than reporting an idle second engine.
++  const instances = native?.instances ?? [];
++  const chosen = instances.find(i => ['reading', 'thinking', 'generating'].includes(i.phase))
++    ?? instances.find(i => i.status === 'ready')
++    ?? instances[0]
++    ?? null;
++  const multipleModels = instances.length > 1;
++  const live = native ? withHostSensors(nativeMonitorData(native, inventory, chosen?.id ?? 'all'), storedLive) : storedLive;
++  if (!live)
++    return null;
++
++  const figures = chatStateFigures(live, native ? undefined : serving?.requests ?? []);
++  const modelLabel = chosen && chosen.status === 'ready'
++    ? chosen.label
++    : multipleModels ? `${instances.length} loaded models` : null;
++
++  return (
++    <div className="chat-statebar" role="status" aria-label={tr("Model state and speed")} data-phase={figures.phase}>
++      <div className="chat-statebar__col chat-statebar__state">
++        <div className="chat-statebar__head">
++          <span className="st-badge" data-phase={figures.phase} data-active="true">
++            {tr(figures.phase === 'reading' ? 'Reading'
++              : figures.phase === 'generating' ? 'Generating'
++                : figures.phase === 'queued' ? 'Queued'
++                  : figures.phase === 'error' ? 'Error'
++                    : figures.phase === 'loading' ? 'Loading' : 'Idle')}
++            {tr(figures.phase === 'queued' && live.queue.waiting > 0 ? ` (${live.queue.waiting})` : '')}
++          </span>
++          {modelLabel ? <span className="chat-statebar__model xs muted">{modelLabel}</span> : null}
++          <span className="spacer"/>
++          <span className="chat-statebar__detail xs muted num">{tr(figures.detail)}</span>
++          <IconBtn name="activity" size={15} title={tr("Open the full Monitor")} onClick={() => go('monitor')}/>
++        </div>
++        <div className="chat-statebar__reading xs">
++          <span>{tr(figures.reading)}</span>
++        </div>
++        {figures.progress !== null || figures.indeterminate ? (
++          <Bar
++            label={tr("Model progress")}
++            value={figures.progress ?? 0}
++            indeterminate={figures.indeterminate}
++            tone={live.phase === 'reading' ? 'info' : 'accent'}
++            size="sm"
++          />
++        ) : null}
++      </div>
++
++      <div className="chat-statebar__col chat-statebar__speed">
++        <div className="chat-statebar__speed-copy">
++          <div className="st-metric__label">
++            <Icon name="gauge" size={14}/>
++            {tr("Speed")}
++            <span className="monitor-metric__source xs">{tr(figures.source)}</span>
++          </div>
++          <div className="chat-statebar__speed-values">
++            <div>
++              <div className="st-metric__value">
++                {figures.decode === null ? '—' : figures.decode.toFixed(1)}
++                {hasReading(figures.decode) ? <span className="st-metric__unit">{tr("tok/s")}</span> : null}
++              </div>
++              <div className="chat-statebar__sub xs muted">{tr(figures.decodeSub)}</div>
++            </div>
++            <div>
++              <div className="st-metric__value">
++                {figures.prefill === null ? '—' : Math.round(figures.prefill)}
++                {hasReading(figures.prefill) ? <span className="st-metric__unit">{tr("tok/s")}</span> : null}
++              </div>
++              <div className="chat-statebar__sub xs muted">{tr(figures.prefillSub)}</div>
++            </div>
++          </div>
++        </div>
++        <div className="chat-statebar__speed-chart">
++          <ReferenceSpark
++            label={tr("Speed")}
++            data={figures.historyDecode}
++            secondary={{ data: figures.historyPrefill, label: 'Prefill', tone: 'var(--st-chart-prefill)' }}
++            tone="var(--st-chart-decode)"
++            unit="tok/s"
++            timestamps={figures.timestamps}
++          />
++        </div>
++      </div>
++    </div>
++  );
++}
++
++export type { ChatStateFigures };
+diff --git a/app/host/src/components/ChatThinkingFlow.tsx b/app/host/src/components/ChatThinkingFlow.tsx
+new file mode 100644
+index 000000000..004ab4e7b
+--- /dev/null
++++ b/app/host/src/components/ChatThinkingFlow.tsx
+@@ -0,0 +1,125 @@
++import { useEffect, useId, useRef, useState } from 'react';
++import { tr } from '../lib/i18n';
++import type { ChatMessage } from '../lib/types';
++import { atBottom } from '../lib/reasoning';
++import { chatThinkingFigures, isThinkingNow } from '../lib/chat-thinking';
++import { useElapsed } from '../lib/use-elapsed';
++import { Icon } from './ui';
++
++/**
++ * The model's thinking as a band of its own, kept under the state strip and
++ * above the conversation.
++ *
++ * A model here can think for minutes at a time, and until now that text was
++ * only reachable by opening the collapsed line above its answer — so while it
++ * thought you had no way to see what it was working through. This band shows
++ * the newest lines where they arrive: it sticks to the bottom as the text grows
++ * and lets you scroll up to read what it said earlier without losing the place
++ * (the same stick-to-bottom rule `ReasoningBlock` uses).
++ *
++ * The text runs at the reader's own chat size (`--st-content-fs`) and across the
++ * full width of the window rather than the narrow prose measure, because a
++ * chain of thought is followed, not read like a paragraph: wrapping it to 56
++ * characters makes a five-minute think look like a hundred-line column.
++ *
++ * After the answer starts the band keeps the turn's thinking in place with
++ * "Thought for 38s" in its header, so the reasoning of the reply you are
++ * reading stays next to it instead of disappearing.
++ *
++ * The reader can also close it. The band takes vertical room from the
++ * transcript by design, so when the thinking is not what you are looking at,
++ * hiding the body leaves the header row — which still says Thinking… and keeps
++ * counting — and gives the whole band back to the conversation. The choice is
++ * this band's, for as long as it is mounted: like `ReasoningBlock`'s open
++ * state it is not saved, because a hidden think is a preference about this
++ * window, not a setting for every chat.
++ */
++export function ChatThinkingFlow({ message, streaming }: { message: ChatMessage | null; streaming: boolean }) {
++  const body = useRef<HTMLDivElement>(null);
++  const bodyId = useId();
++  const [stick, setStick] = useState(true);
++  const [collapsed, setCollapsed] = useState(false);
++  const live = streaming && isThinkingNow(message);
++  const startedAt = message?.reasoningStartedAt ? new Date(message.reasoningStartedAt).toISOString() : undefined;
++  const elapsed = useElapsed(startedAt, live);
++  const figures = chatThinkingFigures(message, elapsed, streaming);
++  // Whether the body is drawn: nothing to show, or the reader closed it. Either
++  // way the band takes only its header row, so the two cases share their CSS.
++  const showBody = figures.showBody && !collapsed;
++
++  // The newest line stays in view while the text grows, until you scroll up.
++  // Deliberately not gated on "thinking": a turn that calls tools keeps thinking
++  // after its answer has started, and an API model interleaves thinking with the
++  // tool calls it proposes, so gating here is exactly what left the band parked
++  // at the top showing new lines where they arrived. `ReasoningBlock` follows the
++  // text itself for the same reason.
++  useEffect(() => {
++    if (stick && body.current) body.current.scrollTop = body.current.scrollHeight;
++  }, [figures.text, stick, showBody]);
++  // A new turn starts at its beginning and follows again — and so does the body
++  // when it reappears after the band collapsed to just its header, whether that
++  // was because there was nothing to show or because you closed it. In both
++  // cases the body is a fresh element parked at scrollTop 0.
++  useEffect(() => {
++    setStick(true);
++    requestAnimationFrame(() => {
++      if (body.current) body.current.scrollTop = body.current.scrollHeight;
++    });
++  }, [message?.id, showBody]);
++
++  return (
++    <section
++      className="chat-thinking"
++      data-live={figures.live || undefined}
++      data-empty={showBody ? undefined : 'true'}
++      data-collapsed={collapsed && figures.text ? 'true' : undefined}
++      aria-label={tr("Model thinking")}
++    >
++      <div className="chat-thinking__head">
++        <Icon name="thinking" size={14}/>
++        <span className="chat-thinking__label" role="status">{tr(figures.label)}</span>
++        {figures.meta ? <span className="chat-thinking__meta xs muted">{tr(figures.meta)}</span> : null}
++        <span className="spacer"/>
++        {/* Only for a think that has text: an empty band is already one row, so
++            there would be nothing to expand. aria-expanded carries the state as
++            well as the word, and the header still reports what the model is
++            doing while the body is closed, which is why closing it is safe. */}
++        {figures.text ? (
++          <button
++            type="button"
++            className="chat-thinking__toggle"
++            aria-expanded={!collapsed}
++            aria-controls={bodyId}
++            onClick={() => setCollapsed((was) => !was)}
++          >
++            <Icon name="chevron" size={11}/>{tr(collapsed ? "Expand" : "Collapse")}
++          </button>
++        ) : null}
++        {/* The way back, for as long as there is text to come back to — not only
++            while the model is thinking. Scrolling up in a finished think to read
++            its beginning left no button at all before, because by then the turn
++            had an answer and `live` was already false. */}
++        {showBody && figures.text && !stick ? (
++          <button type="button" className="chat-thinking__jump" onClick={() => setStick(true)}>
++            <Icon name="chevron" size={11}/>{tr("Jump to latest")}
++          </button>
++        ) : null}
++      </div>
++      <div
++        className="chat-thinking__body"
++        id={bodyId}
++        ref={body}
++        tabIndex={0}
++        aria-label={tr("Model reasoning")}
++        aria-live="off"
++        onScroll={(e) => setStick(atBottom(e.currentTarget))}
++      >
++        {showBody && figures.text
++          ? figures.text
++          : showBody && figures.waiting
++            ? <span className="typing" aria-label={tr("Thinking")}><i/><i/><i/></span>
++            : null}
++      </div>
++    </section>
++  );
++}
+diff --git a/app/host/src/components/ProjectFileList.tsx b/app/host/src/components/ProjectFileList.tsx
+new file mode 100644
+index 000000000..a3e211aef
+--- /dev/null
++++ b/app/host/src/components/ProjectFileList.tsx
+@@ -0,0 +1,221 @@
++import { tr } from '../lib/i18n';
++import { useCallback, useEffect, useMemo, useState } from 'react';
++import type { ReactNode } from 'react';
++import { Icon, IconBtn } from './ui';
++import { useChatFolder } from '../lib/chat-folder';
++import type { WorkspaceFile } from '../lib/types';
++
++/** The rail's open/hidden choice, remembered across sessions like the reader's other layout preferences. */
++const COLLAPSE_KEY = 'strata.filelist.collapsed';
++
++/** The most rows the rail draws: a folder with thousands of entries would otherwise flood the panel. */
++const MAX_ROWS = 400;
++
++interface Node {
++    path: string;
++    name: string;
++    kind: 'file' | 'dir';
++    sizeKb?: number;
++    children: Node[];
++}
++
++/**
++ * The flat `path`-relative listing the host returns, turned into a tree.
++ *
++ * The host walks depth ≤2 and pushes every directory before any file (its sort puts
++ * `kind: 'dir'` first), so a parent is always seen before the entries under it and
++ * this can be built in one pass with no lookup of missing parents.
++ */
++function buildTree(entries: WorkspaceFile[]): Node[] {
++    const roots: Node[] = [];
++    const byPath = new Map<string, Node>();
++    for (const e of entries) {
++        const node: Node = {
++            path: e.path,
++            name: e.path.slice(e.path.lastIndexOf('/') + 1),
++            kind: e.kind,
++            sizeKb: e.sizeKb,
++            children: [],
++        };
++        byPath.set(node.path, node);
++        const parentPath = node.path.slice(0, node.path.length - node.name.length - 1);
++        const parent = parentPath ? byPath.get(parentPath) : undefined;
++        if (parent)
++            parent.children.push(node);
++        else
++            roots.push(node);
++    }
++    return roots;
++}
++
++function sizeLabel(sizeKb: number | undefined): string {
++    if (sizeKb === undefined)
++        return '';
++    if (sizeKb >= 1024)
++        return `${(sizeKb / 1024).toFixed(1)} MB`;
++    return `${sizeKb < 10 ? sizeKb.toFixed(1) : Math.round(sizeKb)} KB`;
++}
++
++/** True when the window is narrow enough that a permanent rail would crowd the transcript. */
++function isNarrow(): boolean {
++    return typeof window !== 'undefined' && window.matchMedia('(max-width: 820px)').matches;
++}
++
++function readCollapsed(): boolean {
++    try {
++        const saved = localStorage.getItem(COLLAPSE_KEY);
++        if (saved !== null)
++            return saved === '1';
++    } catch { /* a private/disabled storage falls back to the width rule */ }
++    return isNarrow();
++}
++
++function writeCollapsed(value: boolean) {
++    try { localStorage.setItem(COLLAPSE_KEY, value ? '1' : '0'); } catch { /* best effort */ }
++}
++
++/**
++ * The current folder's files, in a narrow rail on the left of the chat transcript.
++ *
++ * The point is that you can see what is in the folder you are working in and type
++ * `@name` to point the assistant at it, without opening another screen. It mirrors
++ * the preview panel on the right in structure: a header row, a collapse toggle, and
++ * a scrollable body.
++ *
++ * The listing is the **chat's** folder, not the default workspace: `/api/workspace
++ * ?session=<id>` answers with the same resolution every file route uses (the folder
++ * chosen for this chat, else the one its agent worked in, else the default). A chat
++ * that moves folders - picking one, or an agent working elsewhere - therefore shows
++ * what it actually works in. `useChatFolder` re-renders us when the reader changes
++ * it, and a turn that touches files gets a refresh when it ends.
++ */
++export function ProjectFileList({ session, streaming, onPick }: {
++    session: { id: string } | null;
++    streaming: boolean;
++    onPick?: (path: string) => void;
++}) {
++    const sessionId = session?.id ?? null;
++    const chatFolder = useChatFolder(sessionId);
++    const [entries, setEntries] = useState<WorkspaceFile[]>([]);
++    const [rootPath, setRootPath] = useState('');
++    const [collapsed, setCollapsed] = useState(readCollapsed);
++    const [openDirs, setOpenDirs] = useState<Set<string>>(() => new Set());
++
++    // Read the chat's folder. Aborted when the chat or its folder changes, so a slow
++    // answer about a chat you have left cannot land afterwards and overwrite the list.
++    const reload = useCallback(() => {
++        const abort = new AbortController();
++        const url = sessionId ? `/api/workspace?session=${encodeURIComponent(sessionId)}` : '/api/workspace';
++        fetch(url, { signal: abort.signal, credentials: 'same-origin' })
++            .then(r => (r.ok ? r.json() as Promise<{ path?: string; entries?: WorkspaceFile[] }> : null))
++            .then(data => {
++                if (!data || abort.signal.aborted)
++                    return;
++                setEntries(Array.isArray(data.entries) ? data.entries : []);
++                setRootPath(typeof data.path === 'string' ? data.path : '');
++            })
++            .catch(() => { /* a failed read leaves the last listing on screen */ });
++        return () => abort.abort();
++    }, [sessionId]);
++
++    useEffect(() => reload(), [reload, chatFolder?.path]);
++
++    // A turn that writes files changes the folder without the reader touching anything:
++    // refresh while one runs, and once more as it ends so the new file is visible.
++    useEffect(() => {
++        if (!sessionId)
++            return;
++        if (!streaming)
++            return reload();
++        const timer = setInterval(reload, 20_000);
++        return () => clearInterval(timer);
++    }, [sessionId, streaming, reload]);
++
++    const rootName = useMemo(() => {
++        if (!rootPath)
++            return '';
++        const clean = rootPath.replace(/[\\/]+$/, '');
++        const i = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
++        return i >= 0 ? clean.slice(i + 1) : clean;
++    }, [rootPath]);
++
++    const tree = useMemo(() => buildTree(entries), [entries]);
++
++    const toggleCollapse = useCallback(() => {
++        setCollapsed(v => { writeCollapsed(!v); return !v; });
++    }, []);
++
++    const toggleDir = useCallback((path: string) => {
++        setOpenDirs(prev => {
++            const next = new Set(prev);
++            if (next.has(path))
++                next.delete(path);
++            else
++                next.add(path);
++            return next;
++        });
++    }, []);
++
++    const head = <div className="project-filelist__head">
++        <span className="project-filelist__title" title={rootPath || undefined}>
++            {tr(rootName || 'Folder')}
++        </span>
++        <IconBtn name={collapsed ? 'chevron' : 'contract'} size={14}
++            aria-label={collapsed ? tr('Expand file list') : tr('Collapse file list')}
++            aria-expanded={!collapsed} aria-controls="project-filelist-body"
++            title={collapsed ? tr('Expand file list') : tr('Collapse file list')}
++            onClick={toggleCollapse}/>
++    </div>;
++
++    if (collapsed) {
++        return <aside className="project-filelist project-filelist--collapsed" aria-label={tr("Project files")}>{head}</aside>;
++    }
++
++    // The host's listing can be very large (a folder with many subfolders reaches
++    // thousands of entries), so the rail renders a bounded list and says what it left
++    // out rather than filling the panel with rows nobody can read.
++    const listed: ReactNode[] = [];
++    const walk = (nodes: Node[], depth: number) => {
++        for (const node of nodes) {
++            if (listed.length >= MAX_ROWS)
++                return;
++            const isDir = node.kind === 'dir';
++            const open = openDirs.has(node.path);
++            const row = <div className={`project-filelist__row${isDir ? ' project-filelist__row--dir' : ''}`} data-depth={depth || undefined} key={node.path}>
++                {tr(isDir ? (
++                    <button type="button" className="project-filelist__toggle" aria-expanded={open} onClick={() => toggleDir(node.path)}
++                        title={open ? tr('Hide contents') : tr('Show contents')}>
++                        <Icon name="chevron" size={12}/></button>
++                ) : (
++                    <span className="project-filelist__bullet" aria-hidden="true"><Icon name="file" size={12}/></span>
++                ))}
++                <button type="button" className="project-filelist__name" title={node.path} disabled={!onPick}
++                    onClick={() => onPick?.(isDir ? `${node.path}/` : node.path)}>
++                    {node.name}
++                </button>
++                {tr(!isDir && node.sizeKb !== undefined ? <span className="project-filelist__size">{sizeLabel(node.sizeKb)}</span> : null)}
++            </div>;
++            listed.push(row);
++            if (isDir && open)
++                walk(node.children, depth + 1);
++        }
++    };
++    walk(tree, 0);
++    const left = entries.length - listed.length;
++
++    const body = tree.length === 0
++        ? <p className="project-filelist__empty">{tr("No files yet")}</p>
++        : <div className="project-filelist__tree">
++            {listed}
++            {tr(left > 0 ? <p className="project-filelist__more">{tr("{0} more not shown", [left])}</p> : null)}
++        </div>;
++
++    return <aside className="project-filelist" aria-label={tr("Project files")}>
++        {head}
++        <div className="project-filelist__bar" role="toolbar" aria-label={tr("File list actions")}>
++            <span className="project-filelist__count">{tree.length}</span>
++            <IconBtn name="refresh" size={13} title={tr("Reload listing")} onClick={reload}/>
++        </div>
++        <div id="project-filelist-body" className="project-filelist__body">{body}</div>
++    </aside>;
++}
+diff --git a/app/host/src/lib/chat-state-strip.ts b/app/host/src/lib/chat-state-strip.ts
+new file mode 100644
+index 000000000..767213c77
+--- /dev/null
++++ b/app/host/src/lib/chat-state-strip.ts
+@@ -0,0 +1,98 @@
++import type { MonitorState, ServeRequest } from './types';
++import { hasReading } from './monitor-hardware';
++
++/**
++ * The figures a compact “what is the model doing right now” strip needs.
++ *
++ * Split out of the strip component so the chat page and any other host of the
++ * same readout derive identical numbers, and so this stays readable next to the
++ * Monitor's own derivations rather than buried in JSX. The rules here are the
++ * Monitor's rules for the Model state card and the Speed card — same source of
++ * truth, narrower presentation.
++ */
++export interface ChatStateFigures {
++  /** What the badge says and what it is coloured for: reading / generating / queued / loading / error / idle. */
++  phase: 'reading' | 'generating' | 'queued' | 'loading' | 'error' | 'idle';
++  /** One line describing the phase, straight from the engine's own label where there is one. */
++  reading: string;
++  /** The secondary detail: prompt tokens read and percentage, or output tokens at tok/s, or the last request. */
++  detail: string;
++  /** Model progress as a percentage; null when nothing measurable is in flight. */
++  progress: number | null;
++  /** Generating while the total is unknown, so the bar runs without a figure. */
++  indeterminate: boolean;
++  /** Decode (answer) speed right now, or of the last request; null when throughput is not reported. */
++  decode: number | null;
++  /** Prefill (prompt reading) speed right now, or of the last request. */
++  prefill: number | null;
++  /** How those two figures got here: Measured / Estimated / Illustrative / Unavailable. */
++  source: string;
++  decodeSub: string;
++  prefillSub: string;
++  /** Last 60 seconds of speed samples for the sparkline, and when each was taken. */
++  historyDecode: (number | null)[];
++  historyPrefill: (number | null)[];
++  timestamps: number[];
++}
++
++/** Same wording the Monitor uses for where a reading comes from. */
++export const throughputSourceLabel = (source: string | undefined) =>
++  source === 'demo' ? 'Illustrative'
++    : source === 'sensor' || source === 'engine' || source === 'reported' ? 'Measured'
++      : source === 'estimated' ? 'Estimated'
++        : 'Unavailable';
++
++/** "1.2k", "640": the compact token count used in the strip's detail line. */
++const tokens = (n: number | null | undefined) => hasReading(n)
++  ? (n as number) >= 1000 ? `${((n as number) / 1000).toFixed(1)}k` : String(Math.round(n as number))
++  : '—';
++
++/** The one place that turns monitor telemetry into strip figures. */
++export function chatStateFigures(
++  data: MonitorState,
++  requests: ServeRequest[] = data.requests ?? [],
++): ChatStateFigures {
++  const source = throughputSourceLabel(data.telemetry?.throughput);
++  const throughputKnown = source !== 'Unavailable';
++  const last = requests.find(r => r.state === 'done') ?? null;
++  const writing = ['generating', 'thinking'].includes(data.phase);
++  const decode = throughputKnown ? (writing ? data.outputTps : last?.tps ?? null) : null;
++  const prefill = throughputKnown ? (data.phase === 'reading' || writing ? data.promptTps : last?.promptTps ?? null) : null;
++  const phase: ChatStateFigures['phase'] = writing
++    ? 'generating'
++    : data.queue.waiting > 0 && data.phase === 'idle' ? 'queued'
++      : data.phase === 'thinking' ? 'generating'
++        : data.phase;
++  const progress = data.phase === 'reading'
++    ? data.prompt.pct
++    : writing && hasReading(data.generation?.done) && hasReading(data.generation?.total) && data.generation!.total! > 0
++      ? Math.max(0, Math.min(100, data.generation!.done! / data.generation!.total! * 100))
++      : null;
++  const detail = data.phase === 'reading' && data.prompt.total > 0
++    ? `${tokens(data.prompt.done)} / ${tokens(data.prompt.total)} tokens · ${Math.round(data.prompt.pct)}%`
++    : writing && hasReading(data.generation?.done)
++      ? `${tokens(data.generation!.done)} tokens${hasReading(data.outputTps) ? ` · ${data.outputTps.toFixed(1)} tok/s` : ''}`
++      : last && hasReading(last.tokensOut)
++        ? `Last: ${tokens(last.tokensOut)} tokens${hasReading(last.tps) ? ` at ${last.tps!.toFixed(1)} tok/s` : ''}`
++        : '';
++  const history = data.history ?? [];
++  return {
++    phase,
++    reading: phase === 'idle'
++      ? 'Waiting for a request'
++      : phase === 'queued'
++        ? `${data.queue.running} active · ${data.queue.waiting} queued`
++        : data.phaseLabel,
++    detail,
++    progress,
++    indeterminate: writing && progress === null,
++    decode: hasReading(decode) ? decode as number : null,
++    prefill: hasReading(prefill) ? prefill as number : null,
++    source,
++    decodeSub: writing ? 'Decode now' : last ? 'Decode last request' : 'Decode',
++    prefillSub: data.phase === 'reading' ? 'Prefill now' : writing ? 'Prefill this request' : last ? 'Prefill last request' : 'Prefill',
++    historyDecode: history.map(s => throughputKnown ? s.outputTps : null),
++    historyPrefill: history.map(s => throughputKnown ? s.promptTps : null),
++    timestamps: history.map(s => s.t),
++  };
++}
+diff --git a/app/host/src/lib/chat-thinking.ts b/app/host/src/lib/chat-thinking.ts
+new file mode 100644
+index 000000000..f9abc8f80
+--- /dev/null
++++ b/app/host/src/lib/chat-thinking.ts
+@@ -0,0 +1,91 @@
++import type { ChatMessage, Session } from './types';
++import { thoughtDuration } from './reasoning';
++
++/**
++ * What the always-visible thinking band shows, and what its header says.
++ *
++ * Split out of the component the same way `chat-state-strip.ts` is split from
++ * its strip: the derivation stays readable next to the store's own rules, and
++ * any other host of the same readout (the focus bar later, a subagent view)
++ * gets identical wording.
++ *
++ * Everything here reads what the store already keeps on the streaming
++ * assistant message — `reasoning`, `reasoningStartedAt`, `reasoningMs`,
++ * `streaming`, `content` — so the band adds no network calls and no new state.
++ */
++export interface ChatThinkingFigures {
++  /** The chain-of-thought text of the turn being shown; '' when it has none. */
++  text: string;
++  /** Still reasoning: no answer text yet and no duration recorded. Same test `ReasoningBlock` uses, and only for a turn this page is actually watching. */
++  live: boolean;
++  /** A thinking pass has started but its first line has not arrived yet. */
++  waiting: boolean;
++  /** Whether the body has anything to draw (real text, or the waiting indicator). False collapses the band to its header. */
++  showBody: boolean;
++  /** Header copy, already in English so `tr()` can translate it by pattern. */
++  label: string;
++  /** The quiet note beside the header: how long so far while thinking, or why the band is empty. */
++  meta: string;
++}
++
++/** The same test as `ReasoningBlock`: this turn is thinking now, not writing its answer. */
++export function isThinkingNow(message: ChatMessage | null | undefined): boolean {
++  return !!message && !!message.streaming && message.reasoningMs === undefined && !message.content;
++}
++
++/** "42s", "1m 04s" for a counter that ticks from zero — `thoughtDuration` hides anything under a second. Above an hour it says nothing: a chat saved mid-turn keeps its reply marked as streaming, and a counter reading "96h" would be the band's loudest word for something that stopped days ago. */
++export function thinkingElapsed(ms: number | null): string {
++  if (ms === null || !Number.isFinite(ms) || ms < 0) return '';
++  const total = Math.floor(ms / 1000);
++  if (total >= 3600) return '';
++  return total < 60 ? `${total}s` : `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, '0')}s`;
++}
++
++/**
++ * The turn the band shows: the reply being written now, else the newest reply
++ * that thought. An answer that came with no thinking pass leaves the band idle
++ * rather than showing an older turn's reasoning as if it belonged to this one.
++ */
++export function thinkingTurn(session: Session | null | undefined): ChatMessage | null {
++  const messages = session?.messages ?? [];
++  for (let i = messages.length - 1; i >= 0; i--) {
++    const message = messages[i];
++    if (message.role !== 'assistant') continue;
++    return message.streaming || message.reasoning ? message : null;
++  }
++  return null;
++}
++
++/**
++ * The one place that turns a message into band figures.
++ *
++ * `streaming` is the store's own "a turn of this chat is in flight in this page"
++ * flag, not the message's: a chat saved mid-turn keeps `streaming: true` on the
++ * reply it never finished, and without that check the band would report a
++ * four-day-old turn as thinking now and count its seconds up forever.
++ */
++export function chatThinkingFigures(message: ChatMessage | null, elapsedMs: number | null, streaming: boolean): ChatThinkingFigures {
++  const text = message?.reasoning ?? '';
++  if (!message) {
++    return { text, live: false, waiting: false, showBody: false, label: 'Idle', meta: 'The model’s thinking appears here while it works through a reply' };
++  }
++  const live = streaming && isThinkingNow(message);
++  if (live) {
++    const waited = thinkingElapsed(elapsedMs);
++    return {
++      text,
++      live: true,
++      waiting: !text,
++      showBody: true,
++      label: 'Thinking…',
++      // While there is no text yet the reason is worth saying; once lines are
++      // arriving, only the counter is.
++      meta: text ? waited : (waited || 'Waiting for the first line'),
++    };
++  }
++  const took = thoughtDuration(message.reasoningMs);
++  if (text) {
++    return { text, live: false, waiting: false, showBody: true, label: took ? `Thought for ${took}` : 'Reasoning', meta: '' };
++  }
++  return { text, live: false, waiting: false, showBody: false, label: 'Idle', meta: 'This reply came without a thinking pass' };
++}
+diff --git a/app/host/src/main.tsx b/app/host/src/main.tsx
+index 9fe152652..594cf1bca 100644
+--- a/app/host/src/main.tsx
++++ b/app/host/src/main.tsx
+@@ -32,6 +32,10 @@ void translationsReady().then(() => {
+ 
+ import './styles/annotation-fixes.css';
+ import './styles/files.css';
++import './styles/chat-statebar.css';
++import './styles/chat-thinking.css';
++import './styles/chat-header.css';
++import './styles/project-file-list.css';
+ 
+ // Loaded last: the shared depth, material and interaction treatment. See the
+ // header of the file for the order of the layers and why it sits here.
+diff --git a/app/host/src/screens/Chat.tsx b/app/host/src/screens/Chat.tsx
+index 4f2eb6374..246c08d22 100644
+--- a/app/host/src/screens/Chat.tsx
++++ b/app/host/src/screens/Chat.tsx
+@@ -7,6 +7,10 @@ import { lazyScreen } from '../lib/lazy-screen';
+ import { measureFrame } from '../lib/overlay-place';
+ import { timeSkipPrompt, timeSkipTabId, type TimeSkipRun } from '../lib/time-skip';
+ import { ChatToolbar } from '../components/ChatToolbar';
++import { ChatStateStrip } from '../components/ChatStateStrip';
++import { ChatThinkingFlow } from '../components/ChatThinkingFlow';
++import { ProjectFileList } from '../components/ProjectFileList';
++import { thinkingTurn } from '../lib/chat-thinking';
+ import { ArtifactCard } from '../components/ArtifactCard';
+ import { ChatMedia } from '../components/ChatMedia';
+ import { closePreviewTab } from '../lib/preview-tabs';
+@@ -78,6 +82,7 @@ export function ChatScreen() {
+         const wanted = location.param ?? activeId;
+         return sessions.find((s) => s.id === wanted) ?? sessions[0] ?? null;
+     }, [sessions, activeId, location.param]);
++    const thinkingMessage = useMemo(() => thinkingTurn(session), [session]);
+     /* A conversation you are watching is read by definition — including while a
+        reply streams into it. Without this, switching away from a session that
+        answered you would mark it unread. */
+@@ -197,7 +202,7 @@ export function ChatScreen() {
+     const selectedRun = timeSkipRuns.find(run => timeSkipTabId(run.id) === resolvedPreview);
+     const inlinePreview = splitWidth >= (selectedRun || planShown || browserShown ? 760 : 840);
+     const paneWidth = previewWidth(splitWidth, previewFraction);
+-    const splitStyle = inlinePreview && resolvedPreview && !expanded ? { gridTemplateColumns: `minmax(0,1fr) ${paneWidth}px` } : undefined;
++    const splitStyle = inlinePreview && resolvedPreview && !expanded ? { gridTemplateColumns: `var(--pfl-track, 220px) minmax(0,1fr) ${paneWidth}px` } : undefined;
+     const resizeHandle = !setupVisible && inlinePreview && resolvedPreview && !expanded ? <PreviewResizeHandle container={splitRef} total={splitWidth} fraction={previewFraction} onChange={setPreviewFraction} controls={selectedRun ? 'time-skip-content' : planShown ? 'plan-content' : browserShown ? 'browser-content' : 'artifact-content'}/> : null;
+     const runCount = timeSkipRuns.length;
+     const previewCount = session?.messages.reduce((n, m) => n + (m.artifacts?.length ?? 0), 0) ?? 0;
+@@ -512,6 +517,20 @@ export function ChatScreen() {
+         composerRef.current?.setDraft(text);
+         requestAnimationFrame(() => textarea.current?.focus());
+     }
++    /**
++     * Point the composer at a file from the folder rail.
++     *
++     * The rail exists so you can reach a file without opening another screen, and
++     * `@path` is how the assistant is told about one. This puts the token in front
++     * of whatever is already typed rather than replacing it, so a half-written
++     * prompt survives the click.
++     */
++    function pickFile(path: string) {
++        const current = textarea.current?.value ?? '';
++        const seam = current && !/\s$/.test(current) ? ' ' : '';
++        composerRef.current?.setDraft(`${current}${seam}@${path} `);
++        requestAnimationFrame(() => textarea.current?.focus());
++    }
+     /**
+      * Turn navigation, for reading rather than writing.
+      *
+@@ -633,8 +652,13 @@ export function ChatScreen() {
+     const onComposerKey = useCallback((_e: React.KeyboardEvent) => { }, []);
+     if (!session) {
+         return (<>
++        <ChatStateStrip />
++        {/* A chat with nothing in it yet has no thinking to show; the band keeps its header row so the slice under the strip does not appear out of nowhere on the first send. */}
++        <ChatThinkingFlow message={thinkingMessage} streaming={streaming}/>
+         <ChatToolbar onPauseForUpdate={pauseForUpdate} onResumeAfterUpdate={resumeAfterUpdate} previewWidth={paneWidth} extraTabs={extraTabs} session={session} items={previews} onCloseTab={closeTab} selected={setupVisible ? null : resolvedPreview} onSelect={selectPreview} onClose={() => { setSelectedPreview(null); setExpanded(false); closePreviewPanel(); }} inline={inlinePreview} expanded={expanded} onExpand={() => setExpanded(v => !v)}/>
+         <div className="chatsplit" style={splitStyle} data-timeskip={!!selectedRun || undefined} ref={splitRef} data-preview={!!resolvedPreview && inlinePreview || undefined} data-expanded={expanded && !!resolvedPreview && inlinePreview || undefined}>
++         {/* The current folder beside the transcript: what is in it, and a click that puts `@path` in the composer. */}
++         <ProjectFileList session={session} streaming={streaming} onPick={pickFile}/>
+          <DropZone className="chatcol">
+           <div className="main__body chat" ref={scroller}>
+             {tr(awayFromBottom ? (<button type="button" className="jumplatest" data-finished={justFinished || undefined} aria-label={tr("Scroll to the latest message")} title={tr("Scroll to the latest message")} onClick={() => scrollToLatest()}>
+@@ -652,12 +676,20 @@ export function ChatScreen() {
+     }
+     return (<>
+       {tr(selection && session ? <button type="button" className="quote-selection" style={{ left: selection.x, top: selection.y }} onMouseDown={e => e.preventDefault()} onClick={() => { addQuote(session.id, selection.text, selection.messageId, selection.role); window.getSelection()?.removeAllRanges(); setSelection(null); }}>{tr("Quote")}</button> : null)}
++      {/* The Monitor's Model state and Speed cards, kept above the transcript so
++          what the model is doing (reading / thinking / writing) and how fast stay
++          visible without scrolling up or opening another screen. */}
++      <ChatStateStrip />
++      {/* The model's chain of thought as its own slice under the strip. A think can run for minutes, and until now its text was only reachable by opening the collapsed line above the answer - so while the model worked you could not see what it was working through. This keeps the newest lines in view, at the reading size of the chat and across the full width. */}
++      <ChatThinkingFlow message={thinkingMessage} streaming={streaming}/>
+       <ChatToolbar onPauseForUpdate={pauseForUpdate} onResumeAfterUpdate={resumeAfterUpdate} previewWidth={paneWidth} extraTabs={extraTabs} session={session} items={previews} onCloseTab={closeTab} selected={setupVisible ? null : resolvedPreview} onSelect={selectPreview} onClose={() => { setSelectedPreview(null); setExpanded(false); closePreviewPanel(); }} inline={inlinePreview} expanded={expanded} onExpand={() => setExpanded(v => !v)}/>
+ 
+       {/* The composer belongs to the conversation column, not the window: with
+                 the context panel open, a full-width composer sat underneath the panel
+                 and drifted out of alignment with the transcript it belongs to. */}
+       <div className="chatsplit" style={splitStyle} data-timeskip={!!selectedRun || undefined} ref={splitRef} data-preview={!!resolvedPreview && inlinePreview || undefined} data-expanded={expanded && !!resolvedPreview && inlinePreview || undefined}>
++        {/* The current folder beside the transcript: what is in it, and a click that puts `@path` in the composer. */}
++        <ProjectFileList session={session} streaming={streaming} onPick={pickFile}/>
+         <DropZone className="chatcol">
+           <div className="main__body chat" ref={scroller} onScroll={(e) => {
+             const el = e.currentTarget;
+diff --git a/app/host/src/styles/app.css b/app/host/src/styles/app.css
+index 13cf67b23..0caa73130 100644
+--- a/app/host/src/styles/app.css
++++ b/app/host/src/styles/app.css
+@@ -7261,7 +7261,10 @@ textarea {
+ .rz[data-live] .rz__label { color: var(--st-ink-soft); }
+ .rz__chev { flex: none; transition: transform var(--st-dur) var(--st-ease); }
+ .rz[open] .rz__chev { transform: rotate(180deg); }
+-.rz__body { margin: 8px 0 4px; padding-inline-start: var(--st-s-3); max-height: 168px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; font-size: 13px; color: var(--st-ink-muted); scrollbar-width: thin; }
++/* The thinking text is conversation, not a caption about it: it follows the
++   reader's chat size like a reply does (it was fixed at 13px, which left it
++   smaller than the answer no matter how large the reading size was set). */
++.rz__body { margin: 8px 0 4px; padding-inline-start: var(--st-s-3); max-height: 168px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: calc(var(--st-content-fs, 12px) * 1.62); font-size: var(--st-content-fs, 12px); color: var(--st-ink-muted); scrollbar-width: thin; }
+ .rz__jump { display: inline-flex; align-items: center; gap: 4px; margin: 2px 0 4px; padding: 0; border: 0; background: transparent; color: var(--st-accent-text); font: inherit; font-size: var(--st-fs-xs); font-weight: 700; cursor: pointer; }
+ .rz__jump svg { transform: rotate(0deg); }
+ 
+diff --git a/app/host/src/styles/chat-header.css b/app/host/src/styles/chat-header.css
+new file mode 100644
+index 000000000..227d584a7
+--- /dev/null
++++ b/app/host/src/styles/chat-header.css
+@@ -0,0 +1,77 @@
++/* --------------------------------------------------------------------------
++   The chat's top bar, half as tall.
++
++   Upstream sizes the bar with --st-header-h (64px), which is a screen-header
++   token: it also gives the transcript its room to scroll under the floating
++   bar, and the preview / time-skip panels their offset beneath it (liquid.css
++   8. Desktop Chat). So the bar's own height and the room it reserves are the
++   same number, and cutting one without the other leaves a gap in the
++   transcript instead of closing the row.
++
++   What actually sits in this row is one line of title, the model badge, the
++   project pill, the subagents chip, the context meter and the icon buttons.
++   None of them is taller than 36px, and the bar carried 4px of padding on top
++   and bottom plus a 64px track - so most of the row was air. Setting the token
++   to 34px inside the chat's .main (only there: every other screen keeps its
++   64px header) shrinks the bar and the room it reserves together, and the
++   controls are capped to 30px so they sit inside it without crowding. Nothing
++   here changes a font size.
++
++   Under 768px the bar is upstream's own 44px row again: at that width the
++   title, badge and pill already wrap against the edges and the reserve is not
++   floating over the transcript.
++   -------------------------------------------------------------------------- */
++
++@media (min-width: 768px) {
++  .main:has(> .chat-toolbar) {
++    --st-header-h: 34px;
++    --st-chatbar-h: var(--st-header-h);
++  }
++  /* The row's own vertical padding is what made its 64px track look like a gap:
++     the controls are centred, so dropping it lets them sit inside the bar
++     instead of poking past its edge. */
++  .chat-toolbar {
++    padding-block: 0;
++  }
++}
++
++/* The controls that upstream gave 36-42px of height, sized to fit the row.
++   Written with `.main` ahead of them so they also win against the rail-mode
++   sizing app.css gives the same buttons when the sidebar collapses. */
++.main .chat-toolbar .st-btn--icon {
++  width: calc(30px * var(--st-ui-scale));
++  height: calc(30px * var(--st-ui-scale));
++}
++
++.main .chat-toolbar .header-context-meter {
++  height: calc(28px * var(--st-ui-scale));
++}
++
++.main .chat-toolbar .chat-folder-pill {
++  height: calc(26px * var(--st-ui-scale));
++}
++
++.main .chat-toolbar .chat-agents {
++  padding-block: 4px;
++}
++
++/* The bar floats. At this width liquid.css takes the chat header out of the
++   flow (`position: absolute`) and instead gives the transcript a top padding of
++   --st-header-h + 20px so its first line clears the overlay. Our two bands sit
++   in that same flow, above the transcript, so they would start at the very top
++   of the window and slide under the floating bar. The fix is the clearance
++   itself: put it on whichever band is first (the strip renders nothing until
++   /api/monitor has answered, so the thinking band can be the first child too),
++   and take the transcript's own padding back, because it is already below us.
++   Same for the preview panels and the resize handle, which are inside the
++   chatsplit that our bands push down. */
++@media (min-width: 768px) {
++  .app:not([data-focus='true']) .main:has(> .chat-toolbar) > .chat-thinking,
++  .app:not([data-focus='true']) .main:has(> .chat-toolbar) > .chat-statebar {
++    margin-top: calc(var(--st-header-h) + 20px);
++  }
++  /* Only the first of the two takes the clearance; the one after it is already below it. */
++  .app:not([data-focus='true']) .main:has(> .chat-toolbar) > .chat-statebar + .chat-thinking {
++    margin-top: 0;
++  }
++}
+diff --git a/app/host/src/styles/chat-statebar.css b/app/host/src/styles/chat-statebar.css
+new file mode 100644
+index 000000000..604e3544f
+--- /dev/null
++++ b/app/host/src/styles/chat-statebar.css
+@@ -0,0 +1,289 @@
++/* --------------------------------------------------------------------------
++   The chat state strip — the Monitor's Model state card and Speed card,
++   squeezed into one narrow band above the conversation.
++
++   Layout: two boxes side by side, each half the page width. The left box is
++   badge + one-line reading + a slim progress bar. The right box is the Speed
++   card turned sideways — its figures on the left half, the last-60-second
++   chart on the right half — which is what keeps the whole band narrow: the
++   Monitor's own speed card is ~172px tall because the chart sits under the
++   numbers.
++
++   The strip does not restyle the kit. Everything it shows (.st-badge,
++   .st-progress, .monitor-spark, --st-chart-decode/prefill) already exists on
++   the Monitor; this file only arranges them and scales the figures down.
++   -------------------------------------------------------------------------- */
++
++/* Chart colours, scoped to the strip so it works without the Monitor page's
++   .monitor-dashboard ancestor. */
++.chat-statebar {
++  --st-chart-decode: var(--st-accent);
++  --st-chart-prefill: color-mix(in srgb, var(--st-accent) 65%, black);
++
++  flex: none;
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++  align-items: stretch;
++  gap: 14px;
++  padding: 9px 24px 11px;
++  border-bottom: 1px solid var(--st-line);
++  background: var(--st-surface);
++  color: var(--st-ink);
++}
++
++/* The two boxes. They read as cards rather than bare rows so the strip stays
++   legible over the ambient page gradient. */
++.chat-statebar__col {
++  min-width: 0;
++  display: flex;
++  gap: 12px;
++  padding: 9px 14px;
++  border: 1px solid var(--st-line);
++  border-radius: var(--st-r-md);
++  background: var(--st-surface-2);
++}
++
++/* ------------------------------------------------------------- model state */
++.chat-statebar__state {
++  flex-direction: column;
++  justify-content: space-between;
++  gap: 7px;
++}
++
++.chat-statebar__head {
++  display: flex;
++  align-items: center;
++  gap: 9px;
++  min-width: 0;
++}
++
++/* The phase badge is the Monitor's own colours, repeated here so the strip is
++   not dependent on the Monitor page having been visited. */
++.chat-statebar .st-badge {
++  flex: none;
++  font-size: var(--st-fs-xs);
++}
++
++.chat-statebar__state [data-phase='reading'] {
++  background: var(--st-info-tint);
++  color: var(--st-info-text);
++  border-color: transparent;
++}
++
++.chat-statebar__state [data-phase='generating'] {
++  background: var(--st-accent-tint);
++  color: var(--st-accent-text);
++  border-color: transparent;
++}
++
++.chat-statebar__state [data-phase='queued'] {
++  background: var(--st-warn-tint);
++  color: var(--st-warn-text);
++  border-color: transparent;
++}
++
++.chat-statebar__state [data-phase='error'] {
++  background: var(--st-danger-tint);
++  color: var(--st-danger-text);
++  border-color: transparent;
++}
++
++/* Idle is the quietest thing on the strip: it should not look like work. */
++.chat-statebar__state [data-phase='idle'] {
++  background: color-mix(in srgb, var(--st-ink) 8%, transparent);
++  color: var(--st-ink-muted);
++  border-color: transparent;
++}
++
++/* Loading keeps the accent but reads as a wait, not an answer. */
++.chat-statebar__state [data-phase='loading'] {
++  background: var(--st-accent-tint);
++  color: var(--st-accent-text);
++  border-color: transparent;
++}
++
++.chat-statebar__model,
++.chat-statebar__detail {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++/* The way to the full dashboard. Quietest control in the box, same treatment
++   the chat toolbar gives its own buttons. */
++.chat-statebar__head .st-btn--icon {
++  flex: none;
++  width: 28px;
++  height: 28px;
++  border: 1px solid transparent;
++  border-radius: var(--st-r-pill);
++  background: transparent;
++  color: var(--st-ink-muted);
++}
++
++.chat-statebar__head .st-btn--icon:hover:not(:disabled) {
++  background: var(--st-fill-hover, color-mix(in srgb, var(--st-ink) 6%, transparent));
++  border-color: var(--st-line);
++  color: var(--st-ink);
++}
++
++.chat-statebar__reading {
++  display: flex;
++  justify-content: space-between;
++  gap: 6px 18px;
++  min-width: 0;
++  color: var(--st-ink-soft);
++}
++
++/* The bar is the one thing allowed to stretch; it is what shows a long prompt
++   being read as one continuous motion. */
++.chat-statebar__state .st-progress {
++  width: 100%;
++}
++
++/* ------------------------------------------------------------------- speed */
++.chat-statebar__speed {
++  /* Figures left, chart right — the Monitor's card split in half horizontally
++     instead of stacked vertically. */
++  align-items: center;
++}
++
++.chat-statebar__speed-copy {
++  min-width: 0;
++  flex: 1 1 auto;
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++}
++
++.chat-statebar__speed-copy .st-metric__label {
++  font-size: var(--st-fs-xs);
++  gap: 6px;
++}
++
++.chat-statebar__speed-copy .st-metric__label .st-icon {
++  flex: none;
++}
++
++/* Same note the Monitor's speed card carries: where the number came from. */
++.chat-statebar__speed-copy .monitor-metric__source {
++  margin-left: auto;
++  color: var(--st-ink-muted);
++  font-size: var(--st-fs-xs);
++  font-weight: 400;
++}
++
++.chat-statebar__speed-values {
++  display: flex;
++  justify-content: space-between;
++  gap: 12px;
++  min-width: 0;
++}
++
++.chat-statebar__speed-values > div {
++  min-width: 0;
++}
++
++.chat-statebar__speed-values > div:last-child {
++  text-align: right;
++}
++
++/* Smaller than the Monitor's 22–32px: this is a strip, not a dashboard tile. */
++.chat-statebar .st-metric__value {
++  font-size: clamp(17px, 1.5vw, 22px);
++  overflow-wrap: anywhere;
++}
++
++.chat-statebar .st-metric__unit {
++  font-size: 11px;
++  white-space: nowrap;
++}
++
++.chat-statebar__sub {
++  margin-top: 3px;
++  line-height: 1.35;
++  overflow-wrap: anywhere;
++}
++
++/* The chart takes the right half of the speed box and sets the strip's height
++   (the sparkline is 32px), which is what keeps the band narrow. */
++.chat-statebar__speed-chart {
++  flex: 1 1 46%;
++  min-width: 120px;
++  position: relative;
++}
++
++.chat-statebar__speed-chart .monitor-spark {
++  height: 32px;
++}
++
++.chat-statebar__speed-chart .monitor-spark > svg {
++  display: block;
++  width: 100%;
++  height: 32px;
++  overflow: visible;
++}
++
++.chat-statebar__speed-chart .spark__readout {
++  z-index: 2;
++  top: -28px;
++  max-width: max(100%, 240px);
++  font-size: 11px;
++  white-space: normal;
++}
++
++/* ------------------------------------------------------------------ narrow */
++@media (max-width: 900px) {
++  .chat-statebar {
++    grid-template-columns: minmax(0, 1fr);
++    gap: 8px;
++    padding-inline: 16px;
++  }
++
++  .chat-statebar__speed-chart {
++    min-width: 90px;
++  }
++}
++
++@media (max-width: 620px) {
++  .chat-statebar__speed-copy {
++    flex: 0 0 auto;
++  }
++
++  .chat-statebar__speed-chart {
++    display: none;
++  }
++
++  .chat-statebar__detail {
++    display: none;
++  }
++
++  /* At this width the detail line and the model name compete for room; keep
++     the phase, which is the reason the strip exists. */
++  .chat-statebar__model {
++    display: none;
++  }
++}
++
++/* Focus mode hides all chat chrome, but the strip survives on purpose: it is
++   the one thing that says what the model is doing, and replacing the FocusBar's
++   two-word state with a real progress bar and live speed is the improvement this
++   strip brings to that mode. The keys and the way out stay in the FocusBar, so
++   nothing here duplicates them and nothing here disappears. */
++
++/* Reduced motion: the indeterminate bar stops sliding and the strip does not
++   re-animate on each frame. */
++@media (prefers-reduced-motion: reduce) {
++  .chat-statebar__state .st-progress--indeterminate .st-progress__bar {
++    animation: none;
++    width: 100% !important;
++    opacity: .5;
++  }
++}
++
++html[data-motion='reduced'] .chat-statebar__state .st-progress--indeterminate .st-progress__bar {
++  animation: none;
++  width: 100% !important;
++  opacity: .5;
++}
+diff --git a/app/host/src/styles/chat-thinking.css b/app/host/src/styles/chat-thinking.css
+new file mode 100644
+index 000000000..5f9e714d7
+--- /dev/null
++++ b/app/host/src/styles/chat-thinking.css
+@@ -0,0 +1,167 @@
++/* --------------------------------------------------------------------------
++   The thinking band — the model's chain of thought as its own slice, under
++   the state strip and above the conversation.
++
++   Layout: a full-width band with a one-line header (what it is doing, and how
++   long) over a scrolling body that follows the newest line. It is deliberately
++   NOT capped at the transcript's prose measure: reasoning is followed rather
++   than read as a paragraph, and wrapping it to 56 characters turned a
++   five-minute think into a tall narrow column with most of the window empty.
++   So the text runs edge to edge inside the band's own padding.
++
++   Type: the body uses the reader's chat size (--st-content-fs) and the same
++   line-height as a reply, at full width — thinking is part of the conversation,
++   not a caption about it. The header stays UI chrome (xs), like the strip's.
++
++   Height: it grows with the think up to one custom property on the band, so a
++   two-line think does not sit in a tall empty box and a twenty-minute think does
++   not eat the transcript. A drag handle can retune that cap later without
++   touching the component. When there is nothing to show the band collapses to
++   its header instead of holding an empty slice, and the reader can close it the
++   same way from the header row: the two cases share the rules below, because
++   both leave just the line that says what the model is doing.
++   -------------------------------------------------------------------------- */
++
++.chat-thinking {
++  --st-thinking-h: clamp(112px, 22vh, 320px);
++
++  flex: none;
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  min-width: 0;
++  padding: 8px 24px 10px;
++  border-bottom: 1px solid var(--st-line);
++  background: var(--st-surface-2);
++  color: var(--st-ink);
++}
++
++/* ------------------------------------------------------------------ header */
++.chat-thinking__head {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  min-width: 0;
++  font-size: var(--st-fs-xs);
++  color: var(--st-ink-muted);
++}
++
++.chat-thinking__head .st-icon {
++  flex: none;
++}
++
++/* The one word that says whether the model is thinking or has stopped. */
++.chat-thinking__label {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  color: var(--st-ink-soft);
++}
++
++/* While it thinks, the label carries the accent the strip's Generating badge
++   uses — the band is the same news in a different place, not a new colour. */
++.chat-thinking[data-live] .chat-thinking__label {
++  color: var(--st-accent-text);
++}
++
++.chat-thinking__meta {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++/* The two header buttons: the way back down after you scrolled up to read an
++   earlier passage, and closing the band when the think is not what you are
++   reading. Same chrome, so one rule. */
++.chat-thinking__jump,
++.chat-thinking__toggle {
++  flex: none;
++  display: inline-flex;
++  align-items: center;
++  gap: 4px;
++  padding: 0;
++  border: 0;
++  background: transparent;
++  color: var(--st-accent-text);
++  font: inherit;
++  font-weight: 700;
++  cursor: pointer;
++}
++
++/* The chevron points the way the click takes you: up to fold the band to its
++   header, down to open it again. Mirrors `.rz__chev`, the in-chat reasoning
++   line, so a closed think looks like a closed think everywhere in the app. */
++.chat-thinking__toggle .st-icon {
++  transition: transform var(--st-dur) var(--st-ease);
++}
++
++.chat-thinking__toggle[aria-expanded='true'] .st-icon {
++  transform: rotate(180deg);
++}
++
++/* -------------------------------------------------------------------- body */
++.chat-thinking__body {
++  flex: 1 1 auto;
++  min-height: 40px;
++  max-height: var(--st-thinking-h);
++  overflow: auto;
++  scrollbar-width: thin;
++  white-space: pre-wrap;
++  overflow-wrap: anywhere;
++  /* The reader's chat size, and the same line-height a reply gets. */
++  font-size: var(--st-content-fs, 12px);
++  line-height: calc(var(--st-content-fs, 12px) * 1.62);
++  color: var(--st-ink-soft);
++}
++
++/* The band at its header row only — either because there is nothing to show, or
++   because the reader closed it to get the room back for the conversation. The
++   header stays, so the line that says what the model is doing is still there. */
++.chat-thinking[data-empty='true'],
++.chat-thinking[data-collapsed='true'] {
++  gap: 0;
++  padding-bottom: 8px;
++}
++
++.chat-thinking[data-empty='true'] .chat-thinking__body,
++.chat-thinking[data-collapsed='true'] .chat-thinking__body {
++  display: none;
++}
++
++/* ------------------------------------------------------------------ narrow */
++@media (max-width: 900px) {
++  .chat-thinking {
++    --st-thinking-h: clamp(104px, 26vh, 300px);
++    padding-inline: 16px;
++  }
++}
++
++@media (max-width: 620px) {
++  /* On a phone the transcript is the thing you came for; keep the think short. */
++  .chat-thinking {
++    --st-thinking-h: clamp(88px, 22vh, 220px);
++  }
++
++  .chat-thinking__meta {
++    display: none;
++  }
++}
++
++/* Reduced motion: the chevron stops turning, the click still works. Same shape
++   as the strip's rule — the media query for the system setting, the attribute
++   for when motion is set to reduced in Settings. */
++@media (prefers-reduced-motion: reduce) {
++  .chat-thinking__toggle .st-icon {
++    transition: none;
++  }
++}
++
++html[data-motion='reduced'] .chat-thinking__toggle .st-icon {
++  transition: none;
++}
++
++/* Focus mode hides the chat toolbar but keeps this band and the strip: it is
++   what says what the model is doing, which is the reason focus mode still has
++   a bar at all. */
+diff --git a/app/host/src/styles/project-file-list.css b/app/host/src/styles/project-file-list.css
+new file mode 100644
+index 000000000..7910edfa4
+--- /dev/null
++++ b/app/host/src/styles/project-file-list.css
+@@ -0,0 +1,184 @@
++/* --------------------------------------------------------------------------
++   The current folder, in a narrow rail on the left of the chat transcript.
++
++    `.chatsplit` is a CSS grid, not a flex row: its own tracks are
++    `minmax(0, 1fr) 0px`, and the preview pane's width is written into that
++    second track inline when a preview opens (Chat.tsx's `splitStyle`). The gap
++    the reader asked about is on the *left* of the transcript, so the rail gets a
++    leading track of its own here — the first three items then sit in
++    `rail | transcript | preview`, which is the same arrangement upstream had
++    minus nothing. `--pfl-track` is the rail's width and the thing the inline
++    style reads, so opening a preview keeps the rail's room instead of eating it.
++
++    The collapsed state is a thin strip that keeps only the header's toggle, the
++    way the thinking band's closed state keeps only its header row.
++   -------------------------------------------------------------------------- */
++
++/* The rail's own track. Written on `.chatsplit` rather than on the panel so the
++   grid can reserve the room, and read by Chat.tsx's inline preview style. */
++.chatsplit:has(> .project-filelist) { --pfl-track: var(--pfl-width, 220px); }
++.chatsplit:has(> .project-filelist--collapsed) { --pfl-track: 36px; }
++.chatsplit:has(> .project-filelist) { grid-template-columns: var(--pfl-track) minmax(0, 1fr) 0px; }
++
++.project-filelist {
++  grid-column: 1;
++  min-width: 0;
++  min-height: 0;
++  display: flex;
++  flex-direction: column;
++  overflow: hidden;
++  border-inline-end: 1px solid var(--st-line);
++  background: var(--st-surface-2);
++  color: var(--st-ink-soft);
++}
++
++/* A collapsed rail is a strip, not a panel: just the header's toggle button. */
++.project-filelist--collapsed {
++  width: 36px;
++}
++
++.project-filelist__head {
++  display: flex;
++  align-items: center;
++  gap: var(--st-s-1);
++  padding: var(--st-s-2);
++  border-block-end: 1px solid var(--st-line);
++  min-width: 0;
++}
++
++.project-filelist__title {
++  flex: 1 1 auto;
++  min-width: 0;
++  font-size: var(--st-fs-xs);
++  font-weight: var(--st-fw-bold);
++  letter-spacing: .02em;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++/* The collapsed strip keeps only the toggle, centred in its 36px track. */
++.project-filelist--collapsed .project-filelist__head {
++  padding: var(--st-s-1);
++}
++.project-filelist--collapsed .project-filelist__title {
++  display: none;
++}
++
++/* The reload row: the folder's entry count on the left, the refresh on the right. */
++.project-filelist__bar {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--st-s-1);
++  padding: 0 var(--st-s-2);
++  border-block-end: 1px solid var(--st-line);
++}
++
++.project-filelist__count {
++  font-size: var(--st-fs-xs);
++  font-family: var(--st-font-mono);
++  color: var(--st-ink-muted);
++}
++
++.project-filelist__body {
++  flex: 1 1 auto;
++  min-height: 0;
++  overflow: hidden auto;
++  padding: var(--st-s-1) 0;
++}
++
++.project-filelist__tree {
++  display: flex;
++  flex-direction: column;
++}
++
++/* One row per entry: the marker, the name, the size. Names are ellipsised because
++   a folder path can be longer than the rail and the rail must not grow with it. */
++.project-filelist__row {
++  display: flex;
++  align-items: center;
++  gap: var(--st-s-1);
++  padding-inline: var(--st-s-2);
++  min-width: 0;
++  min-height: 32px;
++}
++
++/* Depth comes from the host's own listing (it walks depth ≤2), so the indent is
++   set per level rather than by nesting markup. */
++.project-filelist__row[data-depth="1"] { padding-inline-start: calc(var(--st-s-2) + var(--st-s-4)); }
++.project-filelist__row[data-depth="2"] { padding-inline-start: calc(var(--st-s-2) + var(--st-s-6)); }
++
++.project-filelist__toggle,
++.project-filelist__bullet {
++  flex: 0 0 auto;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 28px;
++  height: 28px;
++  border: 0;
++  background: none;
++  padding: 0;
++  color: var(--st-ink-muted);
++  cursor: pointer;
++}
++
++.project-filelist__bullet { width: 28px; }
++
++.project-filelist__toggle .icon { transition: transform var(--st-t-micro) var(--st-ease); }
++.project-filelist__toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
++
++.project-filelist__name {
++  flex: 1 1 auto;
++  min-width: 0;
++  border: 0;
++  background: none;
++  padding: 6px 0;
++  margin: 0;
++  font: inherit;
++  font-size: var(--st-fs-xs);
++  text-align: start;
++  color: inherit;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  cursor: pointer;
++}
++
++.project-filelist__name:disabled { cursor: default; }
++.project-filelist__row--dir > .project-filelist__name { font-weight: var(--st-fw-medium); color: var(--st-ink); }
++
++.project-filelist__size {
++  flex: 0 0 auto;
++  font-size: var(--st-fs-xs);
++  font-family: var(--st-font-mono);
++  color: var(--st-ink-muted);
++}
++
++.project-filelist__empty {
++  margin: 0;
++  padding: var(--st-s-3) var(--st-s-2);
++  font-size: var(--st-fs-xs);
++  color: var(--st-ink-muted);
++}
++
++/* The rail draws a bounded list; this says how many entries it left out. */
++.project-filelist__more {
++  margin: 0;
++  padding: var(--st-s-2) var(--st-s-2) var(--st-s-1);
++  font-size: var(--st-fs-xs);
++  color: var(--st-ink-muted);
++}
++
++@media (max-width: 980px) {
++  /* Upstream drops the preview track at this width; ours keeps the rail plus the
++     transcript, and narrows the rail so the reading column keeps most of the window. */
++  .chatsplit:has(> .project-filelist) { grid-template-columns: var(--pfl-track) minmax(0, 1fr); }
++}
++
++/* On a narrow window the rail would eat room the transcript needs, so it reads as
++   a strip by default there. The reader's own choice still wins once it is made. */
++@media (max-width: 820px) {
++  .chatsplit:has(> .project-filelist):not(:has(> .project-filelist--collapsed)) { --pfl-track: 150px; }
++}
